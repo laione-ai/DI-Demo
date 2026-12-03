@@ -14,7 +14,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ToolDefinition, ToolResult, ToolCall } from './types';
 import type { DrivingWhatsAppService } from '../whatsapp-service';
-import type { DrivingSchoolConfig, Lesson } from '../types';
+import type { DrivingSchoolConfig, Lesson, BookingSystem, PreferredSlot } from '../types';
 import {
   createLesson,
   transitionLesson,
@@ -32,6 +32,51 @@ import { REQUIRED_LESSONS_FOR_TEST, isTestBooking, wantsHuman } from './guards';
 
 /** Default availability window offered to learners: 2 weeks, starting today. */
 export const AVAILABILITY_WINDOW_DAYS = 14;
+
+/** Tools that book, move or cancel lessons — only for the 'agent' booking system. */
+export const AGENT_BOOKING_TOOLS = [
+  'get_instructor_availability',
+  'create_booking',
+  'reschedule_booking',
+  'cancel_booking',
+] as const;
+
+/** Tools only used by the 'instructor' booking system. */
+export const INSTRUCTOR_MODE_TOOLS = ['note_for_instructor'] as const;
+
+/**
+ * The tool list for a school's booking system. With 'instructor', the agent
+ * cannot see availability or book/move/cancel anything; it collects details
+ * and preferred times, and passes requests on to the instructor.
+ */
+export function getDrivingTools(bookingSystem: BookingSystem = 'agent'): ToolDefinition[] {
+  const hidden: readonly string[] =
+    bookingSystem === 'instructor' ? AGENT_BOOKING_TOOLS : INSTRUCTOR_MODE_TOOLS;
+  return DRIVING_TOOLS.filter((t) => !hidden.includes(t.name));
+}
+
+/** Keep only well-formed preferred slots (max 6), as the agent sent them. */
+export function sanitizePreferredSlots(raw: unknown[]): PreferredSlot[] {
+  const HHMM = /^([01]?\d|2[0-3]):[0-5]\d$/;
+  const pad = (t: string) => t.trim().padStart(5, '0');
+  const out: PreferredSlot[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const date = typeof r.date === 'string' ? r.date.trim() : '';
+    const from = typeof r.from === 'string' ? r.from.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !HHMM.test(from)) continue;
+    const to = typeof r.to === 'string' && HHMM.test(r.to.trim()) ? pad(r.to) : null;
+    out.push({
+      date,
+      from: pad(from),
+      to: to && to > pad(from) ? to : null,
+      text: typeof r.text === 'string' ? r.text.slice(0, 120) : null,
+    });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
 
 // -------------------------------------------------------
 // Tool definitions (JSON Schemas for the LLM)
@@ -93,8 +138,32 @@ export const DRIVING_TOOLS: ToolDefinition[] = [
         postcode: { type: 'string', description: "Postcode or area where learner lives" },
         licence_type: {
           type: 'string',
-          enum: ['provisional', 'full'],
-          description: 'Type of driving licence held',
+          enum: ['provisional', 'full', 'applied', 'none'],
+          description: 'Licence: "provisional", "full", "applied" (applied, waiting for it) or "none" (not applied yet)',
+        },
+        test_status: {
+          type: 'string',
+          enum: ['booked', 'not_booked'],
+          description: 'Whether they already have a driving test booked',
+        },
+        test_date: {
+          type: 'string',
+          description: 'Driving test date YYYY-MM-DD, if booked',
+        },
+        preferred_slots: {
+          type: 'array',
+          description:
+            'Preferred lesson dates/times. Always send the FULL list so far (it replaces the old one). Use real dates worked out from today.',
+          items: {
+            type: 'object',
+            properties: {
+              date: { type: 'string', description: 'YYYY-MM-DD' },
+              from: { type: 'string', description: 'Earliest start HH:MM (24h, UK time)' },
+              to: { type: 'string', description: 'Latest end HH:MM, for a range like "morning"; omit for an exact time' },
+              text: { type: 'string', description: 'What they said, e.g. "Friday after 5"' },
+            },
+            required: ['date', 'from'],
+          },
         },
         experience_level: {
           type: 'string',
@@ -223,6 +292,20 @@ export const DRIVING_TOOLS: ToolDefinition[] = [
         },
       },
       required: ['lesson_id'],
+    },
+  },
+  {
+    name: 'note_for_instructor',
+    description:
+      'Instructor-booking schools only. Pass a request to the instructor that only they can handle ' +
+      '(e.g. the learner wants to cancel or move a lesson, or asks something about their lessons you cannot answer). ' +
+      'The instructor sees it on their Reports page.',
+    parameters: {
+      type: 'object',
+      properties: {
+        note: { type: 'string', description: 'Short note for the instructor, e.g. "Wants to move Thursday 10:00 to Friday afternoon"' },
+      },
+      required: ['note'],
     },
   },
   {
@@ -372,6 +455,8 @@ export interface ToolExecutionContext {
   waService: DrivingWhatsAppService;
   /** The learner's latest inbound message (used to validate hand-off requests). */
   inboundText?: string;
+  /** The school's booking system (default 'agent'). */
+  bookingSystem?: BookingSystem;
 }
 
 // -------------------------------------------------------
@@ -390,9 +475,48 @@ export async function executeTool(
   const { db, accountId, userId, phone, learnerId, config } = ctx;
   const args = toolCall.arguments;
   const tz = config.school_timezone || 'Europe/London';
+  const bookingSystem: BookingSystem = ctx.bookingSystem ?? config.booking_system ?? 'agent';
+
+  // Instructor-review schools: the agent must never book, move or cancel,
+  // even if a model calls a tool it was not given.
+  if (
+    bookingSystem === 'instructor' &&
+    (AGENT_BOOKING_TOOLS as readonly string[]).includes(toolCall.name)
+  ) {
+    return errorResult(
+      toolCall,
+      'At this school the instructor books, moves and cancels lessons personally. Do not offer or book times. ' +
+        'Save the learner\'s preferred dates/times with update_learner_profile, or pass their request on with note_for_instructor.',
+    );
+  }
 
   try {
     switch (toolCall.name) {
+      // ====================================================
+      // note_for_instructor (instructor booking system)
+      // ====================================================
+      case 'note_for_instructor': {
+        if (!learnerId) return errorResult(toolCall, 'No learner record found.');
+        const note = typeof args.note === 'string' ? args.note.trim().slice(0, 500) : '';
+        if (!note) return errorResult(toolCall, 'note is required');
+        const { error } = await db
+          .from('learners')
+          .update({ attention_note: note, attention_at: new Date().toISOString(), reviewed_at: null })
+          .eq('id', learnerId)
+          .eq('account_id', accountId);
+        if (error) throw error;
+        return {
+          result: {
+            tool_call_id: toolCall.id,
+            name: toolCall.name,
+            content: JSON.stringify({
+              success: true,
+              message: 'Passed on. Tell the learner the instructor will get back to them shortly.',
+            }),
+          },
+        };
+      }
+
       // ====================================================
       // list_instructors
       // ====================================================
@@ -589,6 +713,17 @@ export async function executeTool(
         if (args.preferred_language) {
           updates.preferred_language = (args.preferred_language as string).trim();
           updates.language_confirmed = true;
+        }
+        if (args.test_status === 'booked' || args.test_status === 'not_booked') {
+          updates.test_status = args.test_status;
+          if (args.test_status === 'not_booked') updates.test_date = null;
+        }
+        if (typeof args.test_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.test_date)) {
+          updates.test_date = args.test_date;
+          updates.test_status = 'booked';
+        }
+        if (Array.isArray(args.preferred_slots)) {
+          updates.preferred_slots = sanitizePreferredSlots(args.preferred_slots);
         }
 
         const { error: updateErr } = await db

@@ -18,6 +18,7 @@ export const DRIVING_DEFAULTS = {
   default_lesson_minutes: 60,       // 1 hour standard driving lesson
   demo_mode: true,
   agent_enabled: false,
+  booking_system: 'agent' as const,
 } as const;
 
 /**

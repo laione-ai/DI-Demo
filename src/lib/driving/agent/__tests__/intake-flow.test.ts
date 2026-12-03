@@ -19,6 +19,8 @@ const everything = {
   experience_level: 'around 5 lessons',
   transmission_preference: 'manual' as const,
   goal: 'pass test',
+  test_status: 'booked' as const,
+  test_date: '2099-01-20',
   lessons_per_week: 2,
   preferred_days: ['friday'],
   preferred_times: ['evening'],
@@ -45,6 +47,7 @@ describe('getIntakeProgress — one question at a time', () => {
       licence: { licence_type: 'provisional' },
       transmission: { transmission_preference: 'manual' },
       goal: { goal: 'pass test' },
+      test: { test_status: 'not_booked' },
       frequency: { lessons_per_week: 2 },
       schedule: { preferred_days: ['friday'] },
     };
@@ -120,5 +123,36 @@ describe('isPlaceholderName', () => {
     expect(isPlaceholderName('+44 7700 900301')).toBe(true);
     expect(isPlaceholderName('Ahmed')).toBe(false);
     expect(isPlaceholderName(null)).toBe(true);
+  });
+});
+
+describe('instructor booking system: at least 3 preferred dates/times', () => {
+  const opts = { bookingSystem: 'instructor' as const, today: '2099-01-10' };
+  const slot = (date: string) => ({ date, from: '10:00', to: null, text: null });
+
+  it('asks for dated options instead of general days/times', () => {
+    const p = getIntakeProgress({ ...everything, preferred_slots: [] }, 9, {}, opts);
+    expect(p.next?.key).toBe('schedule');
+    expect(p.next?.example).toContain('three options');
+    expect(formatIntakeSection(p)).toContain('preferred_slots');
+  });
+
+  it('asks for the missing ones when they gave fewer than 3 (past ones do not count)', () => {
+    const p = getIntakeProgress({ ...everything, preferred_slots: [slot('2099-01-11'), slot('2099-01-02')] }, 9, {}, opts);
+    expect(p.next?.topic).toContain('2 more');
+    const one = getIntakeProgress({ ...everything, preferred_slots: [slot('2099-01-11'), slot('2099-01-12')] }, 9, {}, opts);
+    expect(one.next?.example).toContain('one more option');
+  });
+
+  it('is complete with 3 future options, and then tells the agent not to book', () => {
+    const p = getIntakeProgress({ ...everything, preferred_slots: [slot('2099-01-11'), slot('2099-01-12'), slot('2099-01-13')] }, 9, {}, opts);
+    expect(p.complete).toBe(true);
+    const text = formatIntakeSection(p);
+    expect(text).toContain('instructor books every lesson personally');
+    expect(text).not.toContain('get_instructor_availability');
+  });
+
+  it('agent mode is unchanged: general days/times are enough', () => {
+    expect(getIntakeProgress(everything, 9, {}, { bookingSystem: 'agent', today: '2099-01-10' }).complete).toBe(true);
   });
 });

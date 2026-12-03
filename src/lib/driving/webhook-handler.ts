@@ -125,6 +125,37 @@ export async function handleDrivingButtonReply(
         );
       }
 
+      // Instructor-review schools: no automatic rebooking. Flag it for the
+      // instructor (Reports page) and ask the learner for times that suit.
+      if (config.booking_system === 'instructor') {
+        const when = formatInSchoolTimezone(activeLesson.starts_at, config.school_timezone, {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        });
+        await db
+          .from('learners')
+          .update({
+            attention_note: `Tapped "Reschedule" for the lesson on ${when}`,
+            attention_at: new Date().toISOString(),
+            reviewed_at: null,
+          })
+          .eq('id', activeLesson.learner_id)
+          .eq('account_id', accountId);
+        const name = activeLesson.instructor?.full_name ?? 'your instructor';
+        await waService.sendTextMessage({
+          accountId,
+          phone: contactPhone,
+          text:
+            `No problem, I've let ${name} know. Just reply here with a few days and times that would suit you, ` +
+            `and ${name} will confirm the new time.`,
+        });
+        return true;
+      }
+
       const nextDates = await getNextAvailableDates(
         db,
         accountId,

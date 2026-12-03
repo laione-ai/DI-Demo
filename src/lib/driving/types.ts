@@ -31,11 +31,35 @@ export type ReminderStatus =
 export type ReminderType =
   | 'initial_12h'
   | 'follow_up'
-  | 'final_1h';
+  | 'final_1h'
+  | 'custom';
+
+/** Reminders an instructor can choose per lesson on the Reports page. */
+export type ReminderKey = 'day_before' | 'morning' | 'two_hours' | 'manual';
+
+/**
+ * Which booking system a school uses:
+ *   'agent'      — the WhatsApp agent books lessons itself.
+ *   'instructor' — the agent collects details + preferred times; the
+ *                  instructor books from the Reports page.
+ */
+export type BookingSystem = 'agent' | 'instructor';
+
+/** One preferred lesson time given by a learner (school-local). */
+export interface PreferredSlot {
+  /** YYYY-MM-DD */
+  date: string;
+  /** HH:MM — earliest start that suits them */
+  from: string;
+  /** HH:MM — latest end (optional; a single time if missing) */
+  to?: string | null;
+  /** What they actually said, e.g. "Friday after 5" */
+  text?: string | null;
+}
 
 export type TransmissionType = 'manual' | 'automatic' | 'both';
 
-export type LicenceType = 'provisional' | 'full';
+export type LicenceType = 'provisional' | 'full' | 'applied' | 'none';
 
 export type BookingMode = 'auto' | 'ask_first' | 'always_ask';
 
@@ -65,6 +89,8 @@ export interface DrivingSchoolConfig {
   demo_mode: boolean;
   /** Master switch for the AI booking agent. */
   agent_enabled: boolean;
+  /** Who books lessons: the agent, or the instructor via Reports. Default 'agent'. */
+  booking_system?: BookingSystem;
   created_at: string;
   updated_at: string;
 }
@@ -130,6 +156,8 @@ export interface Learner {
   transmission_preference: 'manual' | 'automatic' | null;
   experience_level: string | null;
   test_date: string | null;
+  /** 'booked' | 'not_booked' | null (not asked yet) */
+  test_status?: 'booked' | 'not_booked' | null;
   lessons_completed: number;
   goal: string | null;
   preferred_days: string[];
@@ -138,6 +166,14 @@ export interface Learner {
   preferred_language: string;
   /** True once the learner has told us which language they want to chat in. */
   language_confirmed: boolean;
+  /** Preferred lesson dates/times (instructor-review booking system). */
+  preferred_slots?: PreferredSlot[];
+  /** Set when the instructor ticks "Review completed" on the Reports page. */
+  reviewed_at?: string | null;
+  reviewed_by?: string | null;
+  /** Something the learner asked for that only the instructor can do. */
+  attention_note?: string | null;
+  attention_at?: string | null;
   stop_status: boolean;
   booker_name: string | null;
   booker_phone: string | null;
@@ -226,6 +262,8 @@ export interface LessonReminder {
   whatsapp_message_id: string | null;
   error_message: string | null;
   sequence_number: number;
+  /** Instructor-chosen reminder ('day_before' | 'morning' | 'two_hours' | 'manual'). */
+  reminder_key?: ReminderKey | null;
   created_at: string;
 }
 

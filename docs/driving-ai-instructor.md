@@ -39,6 +39,39 @@ How it is enforced:
 | Booking guard | `availability-service.ts` `checkSlotBookable` | `create_booking` / `reschedule_booking` only accept a genuinely open slot (hours, breaks, days off, other lessons, `min_notice_hours`); otherwise they return the real open times |
 | Plain date + time | `agent/tools.ts` `resolveStart` | The model books with `date` + `time` in UK time; the server converts to UTC (handles BST) |
 
+## Two booking systems (choose per client)
+
+Each school picks who books lessons. The switch is at the top of the **Reports** page (admins only), stored in `driving_school_config.booking_system`:
+
+| `booking_system` | WhatsApp agent | Who books |
+|---|---|---|
+| `agent` (default) | Collects details, checks the diary and books, moves and cancels lessons itself (the original behaviour). | The agent |
+| `instructor` | Collects details plus **at least 3 preferred dates and times**, then says the instructor will confirm. It has no booking tools; a booking call is also refused on the server. Requests to cancel or move a lesson are passed on with `note_for_instructor`, and a reminder's "Reschedule" button flags the lesson instead of rebooking. | The instructor, on the Reports page |
+
+The intake now also asks whether the learner has a driving test booked (and when), which drives the priority shown in Reports.
+
+## Reports page (`/reports`)
+
+The instructor's Learner Desk, built from the approved HTML design, with live data.
+
+- **Diary**: dates across the top, time down the side, a column per instructor; working hours, breaks and days off are shaded. Click a booking for its details (class, type, priority, reminders) with **Cancel booking**, **Reschedule**, **Send reminder** and **Book next class**.
+- **Daily Prospective Learners**: who got in touch in the last 7 days, most urgent first (test in under 2 weeks is High, under 4 weeks Medium). The summary shows licence, test date, area and car type, every answer from the WhatsApp chat, and their preferred dates and times.
+  - **AI booking** checks each preferred date/time against the instructor's real diary, says why one isn't free, and offers the nearest free time. Extra picks are added if there are fewer than 3.
+  - **Manual booking** takes any start and end time to the minute (e.g. 10:47–11:47). A clash blocks it; outside working hours or in a break only warns ("Book anyway").
+  - **Send message** sends a WhatsApp message (also shown in the Inbox).
+  - **Review completed** (bottom left) marks the learner with a green tick and edge in the list. It also clears any note the agent left for the instructor.
+- **Active Learners**: lessons in the next 7 days, each showing whether a reminder was sent or set and whether the next lesson is booked. The summary has **Set reminders** (day before 6pm, morning 8am, 2 hours before, or send now), **Reschedule**, **Cancel booking** and **Book next class**.
+- Every booking, move and cancellation is sent to the learner on WhatsApp (unless unticked), and the page refreshes every 30 seconds.
+- WhatsApp only allows normal messages within 24 hours of the learner's last message. The page warns when that window is closed.
+
+| Piece | File |
+|---|---|
+| Page | `src/app/(dashboard)/reports/page.tsx`, `src/components/reports/*` |
+| API | `src/app/api/driving/reports/**` |
+| Logic (priority, diary plans, AI matching) | `src/lib/driving/reports/logic.ts` |
+| Data + actions | `src/lib/driving/reports/data.ts`, `actions.ts` |
+| Schema | `supabase/migrations/046_instructor_review_booking.sql` |
+
 ## Demo instructor (Kevin)
 
 `supabase/seed/kevin_demo_instructor.sql` adds a test instructor, Kevin (manual + automatic, ADI-verified, all London), with a 2-hour minimum notice and a fixed pattern for this week and next (anchored to Monday): two days off, a short Saturday, afternoon-only and morning-only days, lunch breaks, a 3-hour block, and three already-booked evening slots. Run it in the Supabase SQL editor. Set `v_test_phone` to the number you test from. It's safe to re-run: Kevin is updated in place (never deleted, which would cascade-delete real bookings). The agent's `get_instructor_availability` now defaults to the same 2-week window starting today.

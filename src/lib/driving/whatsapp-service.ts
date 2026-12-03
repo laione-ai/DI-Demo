@@ -188,20 +188,15 @@ export async function sendLessonReminder(
   const learnerName = learner?.full_name?.split(' ')[0] ?? 'there';
   const lessonType = lesson.lesson_type === 'mock_test' ? 'Driving Mock Test' : 'driving lesson';
 
-  let bodyText = '';
-  if (reminder.reminder_type === 'initial_12h') {
-    bodyText =
-      `Hi ${learnerName}! 🚗 Just a reminder that you have a ${lessonType} scheduled for tomorrow:\n\n` +
-      `📅 ${dateStr}\n` +
-      `🕐 ${timeStr}\n` +
-      `👤 Instructor: ${instructorName}\n\n` +
-      `Please confirm if you'll be attending, or reschedule/cancel below.`;
-  } else {
-    bodyText =
-      `Hi ${learnerName}! 🚗 Your ${lessonType} with ${instructorName} starts in 1 hour!\n\n` +
-      `🕐 Start time: ${timeStr}\n` +
-      `Get ready for your drive!`;
-  }
+  const bodyText = buildReminderText({
+    startsAt: lesson.starts_at,
+    tz,
+    learnerName,
+    instructorName,
+    lessonType,
+    dateStr,
+    timeStr,
+  });
 
   const buttons = [
     { id: DRIVING_BUTTON_IDS.CONFIRM, title: 'Confirm ✅' },
@@ -217,4 +212,52 @@ export async function sendLessonReminder(
     headerText: '🚗 Driving Lesson Reminder',
     footerText: config.school_name,
   });
+}
+
+/**
+ * Reminder wording based on how far away the lesson actually is, so it is
+ * right for any reminder time (12h / 1h automatic ones, or the day-before /
+ * morning-of / 2-hours-before ones an instructor picks on the Reports page).
+ */
+export function buildReminderText(p: {
+  startsAt: string;
+  tz: string;
+  learnerName: string;
+  instructorName: string;
+  lessonType: string;
+  dateStr: string;
+  timeStr: string;
+  now?: Date;
+}): string {
+  const now = p.now ?? new Date();
+  const dayKey = (d: Date) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: p.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  const start = new Date(p.startsAt);
+  const minutesAway = Math.round((start.getTime() - now.getTime()) / 60000);
+  const today = dayKey(now);
+  const tomorrow = dayKey(new Date(now.getTime() + 24 * 3600 * 1000));
+  const lessonDay = dayKey(start);
+
+  if (minutesAway <= 150 && lessonDay === today) {
+    const hours = Math.floor(minutesAway / 60);
+    const mins = minutesAway % 60;
+    const away =
+      minutesAway <= 0 ? 'now'
+        : hours === 0 ? `in ${mins} minutes`
+        : mins < 10 ? `in ${hours} hour${hours > 1 ? 's' : ''}`
+        : `in ${hours}h ${mins}m`;
+    return (
+      `Hi ${p.learnerName}! 🚗 Your ${p.lessonType} with ${p.instructorName} starts ${away}, at ${p.timeStr}.\n\n` +
+      `See you soon!`
+    );
+  }
+
+  const when =
+    lessonDay === today ? `today at ${p.timeStr}`
+      : lessonDay === tomorrow ? `tomorrow (${p.dateStr}) at ${p.timeStr}`
+      : `on ${p.dateStr} at ${p.timeStr}`;
+  return (
+    `Hi ${p.learnerName}! 🚗 Just a reminder about your ${p.lessonType} with ${p.instructorName} ${when}.\n\n` +
+    `Please confirm you'll be there, or let us know if you need to change it.`
+  );
 }

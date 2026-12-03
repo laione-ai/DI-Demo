@@ -20,7 +20,7 @@ import type {
 import { loadAiConfig } from '@/lib/ai/config';
 import { aiRequestTimeoutMs } from '@/lib/ai/defaults';
 import { generateWithTools } from './providers';
-import { DRIVING_TOOLS, executeTool, type ToolExecutionContext } from './tools';
+import { getDrivingTools, executeTool, type ToolExecutionContext } from './tools';
 import { buildDrivingAgentPrompt } from './prompt';
 import { getIntakeProgress, isPlaceholderName, type IntakeAskCounts } from './intake-flow';
 import { humanizeReply } from './style';
@@ -34,7 +34,7 @@ import {
   isSessionExpired,
   isMessageAlreadyProcessed,
 } from './session';
-import { loadSchoolConfig, formatInSchoolTimezone } from '../config';
+import { loadSchoolConfig, formatInSchoolTimezone, getDateInTimezone } from '../config';
 import { formatCalendarLinksForWhatsApp } from '../calendar';
 import { createWhatsAppService } from '../whatsapp-service';
 import { countCompletedLessons } from '../lesson-service';
@@ -196,6 +196,10 @@ export async function runAgentTurn(
   // 4. Build prompt
   const activeSession: AgentSession = session;
   const testRequestDetected = mentionsDrivingTest(inboundText);
+  const bookingSystem = config.booking_system ?? 'agent';
+  const schoolTz = config.school_timezone || 'Europe/London';
+  const todayIso = getDateInTimezone(new Date(), schoolTz);
+  const intakeOpts = { bookingSystem, today: todayIso };
   const askedSoFar: IntakeAskCounts = (activeSession.slots?.intake_asked ?? {}) as IntakeAskCounts;
   // Latest known learner row; refreshed whenever the model saves new details.
   let currentLearner = learner as Learner | null;
@@ -218,8 +222,9 @@ export async function runAgentTurn(
       nameIsPlaceholder: placeholder,
       nameIsUnconfirmed: !placeholder && !!currentName && !current?.name_confirmed,
       completedLessonsCount,
-      intake: getIntakeProgress(current, activeSession.turn_count, askedSoFar),
+      intake: getIntakeProgress(current, activeSession.turn_count, askedSoFar, intakeOpts),
       testRequestDetected,
+      bookingSystem,
       lookedUpAvailability: Object.values(lookedUp),
     });
   };
@@ -261,6 +266,7 @@ export async function runAgentTurn(
     waMessageId,
     waService,
     inboundText,
+    bookingSystem,
   };
 
   const callLlm = (messages: ToolCallingMessage[]) =>
@@ -268,7 +274,7 @@ export async function runAgentTurn(
       apiKey: aiConfig.apiKey,
       model: aiConfig.model,
       messages,
-      tools: DRIVING_TOOLS,
+      tools: getDrivingTools(bookingSystem),
       timeoutMs,
     });
 
@@ -432,7 +438,7 @@ export async function runAgentTurn(
   if (!handedOff) {
     // Remember which intake question this reply asked, so a question the
     // learner keeps dodging is dropped after MAX_ASKS instead of looping.
-    const askedNow = getIntakeProgress(currentLearner, session.turn_count, askedSoFar).next;
+    const askedNow = getIntakeProgress(currentLearner, session.turn_count, askedSoFar, intakeOpts).next;
     const intakeAsked: IntakeAskCounts =
       askedNow && !lastMutationLesson
         ? { ...askedSoFar, [askedNow.key]: (askedSoFar[askedNow.key] ?? 0) + 1 }

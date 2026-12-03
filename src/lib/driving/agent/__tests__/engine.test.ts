@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   session: null as unknown as Record<string, unknown> | null,
   generate: vi.fn(),
   completed: 0,
+  bookingSystem: 'agent' as 'agent' | 'instructor',
 }));
 
 vi.mock('@/lib/ai/config', () => ({
@@ -39,6 +40,7 @@ vi.mock('../../config', async () => {
       default_lesson_minutes: 60,
       demo_mode: true,
       agent_enabled: true,
+      booking_system: h.bookingSystem,
     })),
   };
 });
@@ -151,6 +153,7 @@ let n = 0;
 const nextId = () => `wamid.${++n}`;
 
 beforeEach(() => {
+  h.bookingSystem = 'agent';
   h.session = null;
   h.generate.mockReset();
   n = 0;
@@ -174,6 +177,7 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
       ['Provisional', { licence_type: 'provisional' }],
       ['Manual', { transmission_preference: 'manual' }],
       ['pass my test', { goal: 'pass my test' }],
+      ['Not booked yet', { test_status: 'not_booked' }],
       ['Two a week', { lessons_per_week: 2 }],
       ['Weekday evenings', { preferred_days: ['friday'], preferred_times: ['evening'] }],
     ];
@@ -200,6 +204,7 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
       'Provisional',
       'Manual please',
       'I want to pass my test',
+      'Not booked yet',
       'Two a week',
       'Weekday evenings would be best, preferably Friday.',
       'Friday at 6pm works for me',
@@ -221,12 +226,13 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
       'ASK_Q6', // licence
       'ASK_Q7', // manual / automatic
       'ASK_Q8', // goal
-      'ASK_Q9', // lessons per week
-      'ASK_Q10', // days / times
+      'ASK_Q9', // driving test booked?
+      'ASK_Q10', // lessons per week
+      'ASK_Q11', // days / times
       'ASK_DONE', // all on file → check availability, offer slots
       'ASK_DONE', // stays there — never re-asks intake
     ]);
-    expect(h.session?.turn_count).toBe(12);
+    expect(h.session?.turn_count).toBe(13);
     expect(h.session?.completed_at).toBeNull();
   });
 
@@ -400,5 +406,58 @@ describe('runAgentTurn — failures', () => {
     await runAgentTurn(makeDb(freshLearner()), ctx, 'English is fine', nextId());
 
     expect(seen.filter((m) => m.role !== 'system').every((m) => (m.content ?? '').trim() !== '')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Instructor booking system: the agent collects, the instructor books
+// ---------------------------------------------------------------------------
+
+describe('runAgentTurn — instructor booking system', () => {
+  it('gives the model no booking tools and tells it the instructor books', async () => {
+    h.bookingSystem = 'instructor';
+    h.generate.mockResolvedValue(text('Lovely! Have you had any lessons before?'));
+    await runAgentTurn(makeDb(freshLearner()), ctx, 'Hi, I want lessons', nextId());
+    const args = h.generate.mock.calls[0][1] as { tools: Array<{ name: string }>; messages: ToolCallingMessage[] };
+    const names = args.tools.map((t) => t.name);
+    expect(names).not.toContain('create_booking');
+    expect(names).not.toContain('get_instructor_availability');
+    expect(names).not.toContain('reschedule_booking');
+    expect(names).toContain('note_for_instructor');
+    expect(system(args.messages)).toContain('instructor checks the diary and books every lesson personally');
+    expect(system(args.messages)).toMatch(/TODAY: \w+day,? \d+ \w+ \d{4}/);
+  });
+
+  it('a booking call slipped in by the model is refused by the server', async () => {
+    h.bookingSystem = 'instructor';
+    h.generate
+      .mockResolvedValueOnce(toolCall('create_booking', { instructor_id: 'Kevin', date: '2099-01-05', time: '10:00' }))
+      .mockResolvedValueOnce(text("Thanks! I'll pass that to Kevin and he'll confirm shortly."));
+    const res = await runAgentTurn(makeDb(freshLearner()), ctx, 'Book me Monday 10am', nextId());
+    const second = h.generate.mock.calls[1][1] as { messages: ToolCallingMessage[] };
+    const toolMsg = second.messages.find((m) => m.role === 'tool');
+    expect(toolMsg?.content).toContain('instructor books, moves and cancels lessons personally');
+    expect(res.reply).toContain('Kevin');
+  });
+
+  it('saves the 3 preferred dates/times the learner gives', async () => {
+    h.bookingSystem = 'instructor';
+    const learner = freshLearner();
+    h.generate
+      .mockResolvedValueOnce(toolCall('update_learner_profile', {
+        preferred_slots: [
+          { date: '2099-01-05', from: '10:00', text: 'Monday 10am' },
+          { date: '2099-01-06', from: '17:00', to: '20:00', text: 'Tuesday evening' },
+          { date: 'bad', from: '25:00' },
+          { date: '2099-01-07', from: '9:30' },
+        ],
+      }))
+      .mockResolvedValueOnce(text('Perfect, thanks!'));
+    await runAgentTurn(makeDb(learner), ctx, 'Monday 10, Tuesday evening or Wednesday 9:30', nextId());
+    expect(learner.preferred_slots).toEqual([
+      { date: '2099-01-05', from: '10:00', to: null, text: 'Monday 10am' },
+      { date: '2099-01-06', from: '17:00', to: '20:00', text: 'Tuesday evening' },
+      { date: '2099-01-07', from: '09:30', to: null, text: null },
+    ]);
   });
 });

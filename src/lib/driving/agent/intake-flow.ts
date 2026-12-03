@@ -16,9 +16,12 @@
 //    6  licence        provisional / full
 //    7  transmission   manual / automatic
 //    8  goal           test-ready / confidence
-//    9  frequency      lessons per week
-//   10  schedule       preferred days / times
-//   →  complete       check real availability and offer slots
+//    9  test           driving test booked? when? (drives priority in Reports)
+//   10  frequency      lessons per week
+//   11  schedule       agent booking:      preferred days / times
+//                      instructor booking: at least 3 preferred dates + times
+//   →  complete       agent booking:      check real availability and offer slots
+//                      instructor booking: thank them; the instructor confirms
 //
 // Safety valve: if the same question has already been asked
 // MAX_ASKS times in this session and still isn't on file (the
@@ -26,7 +29,7 @@
 // so the conversation can never loop on one question.
 // ============================================================
 
-import type { Learner } from '../types';
+import type { Learner, BookingSystem, PreferredSlot } from '../types';
 
 export type IntakeQuestionKey =
   | 'experience'
@@ -37,6 +40,7 @@ export type IntakeQuestionKey =
   | 'licence'
   | 'transmission'
   | 'goal'
+  | 'test'
   | 'frequency'
   | 'schedule';
 
@@ -113,15 +117,22 @@ export const INTAKE_QUESTIONS: readonly IntakeQuestion[] = [
     saveAs: 'goal',
   },
   {
-    key: 'frequency',
+    key: 'test',
     number: 9,
+    topic: 'whether they already have a driving test booked, and the date',
+    example: "Have you already got your driving test booked? If so, what's the date?",
+    saveAs: 'test_status ("booked" with test_date YYYY-MM-DD, or "not_booked")',
+  },
+  {
+    key: 'frequency',
+    number: 10,
     topic: 'how many lessons a week they would like',
     example: 'Roughly how many lessons a week were you thinking?',
     saveAs: 'lessons_per_week',
   },
   {
     key: 'schedule',
-    number: 10,
+    number: 11,
     topic: 'which days and times usually suit them',
     example: 'What days and times usually work best for you?',
     saveAs: 'preferred_days and/or preferred_times',
@@ -139,6 +150,8 @@ export interface IntakeProgress {
   complete: boolean;
   /** True on the very first reply of a conversation (greet before asking). */
   firstContact: boolean;
+  /** Which booking system the school uses. */
+  bookingSystem?: BookingSystem;
 }
 
 type LearnerLike = Partial<
@@ -156,8 +169,43 @@ type LearnerLike = Partial<
     | 'preferred_days'
     | 'preferred_times'
     | 'language_confirmed'
+    | 'test_status'
+    | 'test_date'
+    | 'preferred_slots'
   >
 >;
+
+/** In instructor-review booking, how many preferred dates/times we collect. */
+export const REQUIRED_PREFERRED_SLOTS = 3;
+
+/** The schedule question when the instructor books (needs exact dates + times). */
+const INSTRUCTOR_SCHEDULE: IntakeQuestion = {
+  key: 'schedule',
+  number: 11,
+  topic: 'at least three dates and times that would suit them for their first lesson',
+  example:
+    "What dates and times would suit you for your first lesson? If you can give me three options, that'd be perfect.",
+  saveAs:
+    'preferred_slots — ALL options so far, each { date: YYYY-MM-DD, from: HH:MM, to: HH:MM or omit, text: their words }. ' +
+    'Work out real dates from TODAY (e.g. "this Friday"). For a part of day use a range: morning 09:00–12:00, afternoon 12:00–17:00, evening 17:00–20:00.',
+};
+
+export interface IntakeOptions {
+  /** Which booking system the school uses (default 'agent'). */
+  bookingSystem?: BookingSystem;
+  /** Today in the school's timezone, YYYY-MM-DD (to ignore past preferences). */
+  today?: string;
+}
+
+/** Preferred slots that are still in the future (today counts). */
+export function futurePreferredSlots(
+  slots: PreferredSlot[] | null | undefined,
+  today?: string,
+): PreferredSlot[] {
+  return (Array.isArray(slots) ? slots : []).filter(
+    (s) => !!s && typeof s.date === 'string' && (!today || s.date >= today),
+  );
+}
 
 export type IntakeAskCounts = Partial<Record<IntakeQuestionKey, number>>;
 
@@ -168,7 +216,7 @@ export function isPlaceholderName(name: string | null | undefined): boolean {
 }
 
 /** Is the answer to this question already on file? */
-function isAnswered(key: IntakeQuestionKey, l: LearnerLike): boolean {
+function isAnswered(key: IntakeQuestionKey, l: LearnerLike, opts: IntakeOptions = {}): boolean {
   switch (key) {
     case 'experience':
       return !!l.experience_level;
@@ -186,9 +234,14 @@ function isAnswered(key: IntakeQuestionKey, l: LearnerLike): boolean {
       return !!l.transmission_preference;
     case 'goal':
       return !!l.goal;
+    case 'test':
+      return !!l.test_status || !!l.test_date;
     case 'frequency':
       return !!l.lessons_per_week;
     case 'schedule':
+      if (opts.bookingSystem === 'instructor') {
+        return futurePreferredSlots(l.preferred_slots, opts.today).length >= REQUIRED_PREFERRED_SLOTS;
+      }
       return (l.preferred_days?.length ?? 0) > 0 || (l.preferred_times?.length ?? 0) > 0;
   }
 }
@@ -204,13 +257,15 @@ export function getIntakeProgress(
   learner: LearnerLike | null | undefined,
   turnCount: number,
   asked: IntakeAskCounts = {},
+  opts: IntakeOptions = {},
 ): IntakeProgress {
   const l = learner ?? {};
+  const instructorMode = opts.bookingSystem === 'instructor';
   const remaining: IntakeQuestionKey[] = [];
   const skipped: IntakeQuestionKey[] = [];
 
   for (const q of INTAKE_QUESTIONS) {
-    if (isAnswered(q.key, l)) continue;
+    if (isAnswered(q.key, l, opts)) continue;
     if ((asked[q.key] ?? 0) >= MAX_ASKS) {
       skipped.push(q.key);
       continue;
@@ -218,9 +273,23 @@ export function getIntakeProgress(
     remaining.push(q.key);
   }
 
-  const next = remaining.length
+  let next = remaining.length
     ? INTAKE_QUESTIONS.find((q) => q.key === remaining[0]) ?? null
     : null;
+
+  if (next?.key === 'schedule' && instructorMode) {
+    const have = futurePreferredSlots(l.preferred_slots, opts.today).length;
+    next = have > 0
+      ? {
+          ...INSTRUCTOR_SCHEDULE,
+          topic: `${REQUIRED_PREFERRED_SLOTS - have} more preferred date/time option(s) (they have given ${have} so far)`,
+          example:
+            have === REQUIRED_PREFERRED_SLOTS - 1
+              ? 'Could you give me one more option, just in case that one gets taken?'
+              : 'Could you give me a couple more options, just in case?',
+        }
+      : INSTRUCTOR_SCHEDULE;
+  }
 
   return {
     next,
@@ -228,6 +297,7 @@ export function getIntakeProgress(
     skipped,
     complete: next === null,
     firstContact: turnCount <= 0,
+    bookingSystem: opts.bookingSystem ?? 'agent',
   };
 }
 
@@ -264,6 +334,14 @@ export function formatIntakeSection(p: IntakeProgress): string {
     );
     lines.push(
       '- If they asked you something (prices, areas, how it works…), answer it in a sentence first, then ask the current question.',
+    );
+  } else if (p.bookingSystem === 'instructor') {
+    lines.push('All intake details are on file ✅ — do NOT re-ask any intake question.');
+    lines.push(
+      'This school\'s instructor books every lesson personally. Do NOT offer, check or book times yourself. ' +
+        'Thank them warmly and say the instructor will check the diary and confirm their lesson on WhatsApp shortly. ' +
+        'If they give new or different dates/times, save the full updated list in preferred_slots. ' +
+        'If they ask about something else (prices, areas, how it works), answer it.',
     );
   } else {
     lines.push('All intake details are on file ✅ — do NOT re-ask any intake question.');
