@@ -41,7 +41,7 @@ export function makeFakeDb(tables: Tables, opts: { exclusion?: boolean } = {}) {
 
     const run = (): { data: unknown; error: unknown; count?: number } => {
       if (mode === 'insert' || mode === 'upsert') {
-        const list = (Array.isArray(payload) ? payload : [payload!]).map((r) => ({ id: `id${idSeq++}`, created_at: new Date().toISOString(), ...r }));
+        const list = (Array.isArray(payload) ? payload : [payload!]).map((r): Row => ({ id: `id${idSeq++}`, created_at: new Date().toISOString(), ...r }));
         for (const r of list) {
           if (table === 'lessons' && opts.exclusion !== false) {
             const clash = t.lessons.find(

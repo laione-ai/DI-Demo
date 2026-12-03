@@ -8,6 +8,7 @@ import type { ActiveItemDTO, CalendarDTO } from '@/lib/driving/reports/dto';
 import { Icon } from './icons';
 import { dayNum, localHHMM, longDate, minutesOf, ordinal, relDay, timeStr, weekday3 } from './format';
 import { lessonTypeLabel } from './modals';
+import { useNow } from './use-now';
 
 const PX_PER_MIN = 1; // 60px per hour
 
@@ -29,6 +30,7 @@ export function DayCalendar({
   onOpen: (item: ActiveItemDTO) => void;
 }) {
   const tz = data?.timezone ?? 'Europe/London';
+  const now = useNow();
   const items = useMemo(() => data?.items ?? [], [data]);
 
   // Hours shown: at least 07:00–21:00, widened to fit working hours and lessons
@@ -67,7 +69,7 @@ export function DayCalendar({
   }, [date, data]);
 
   const isToday = data ? date === data.today : false;
-  const nowTop = isToday ? y(localHHMM(Date.now(), tz)) : null;
+  const nowTop = isToday ? y(localHHMM(now, tz)) : null;
   const hours: number[] = [];
   for (let m = startMin; m <= endMin; m += 60) hours.push(m);
 

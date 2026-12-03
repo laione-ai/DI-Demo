@@ -16,6 +16,7 @@ import type {
 import type { ReminderKey } from '@/lib/driving/types';
 import { Icon } from './icons';
 import { reportsApi, ApiError, notifyText } from './api';
+import { useNow } from './use-now';
 import {
   addDays,
   durationLabel,
@@ -74,12 +75,13 @@ function ReminderChips({
   startsAt: string | null;
   tz: string;
 }) {
+  const now = useNow();
   return (
     <fieldset className="field">
       <legend>Reminders on WhatsApp</legend>
       <div className="chips">
         {REMINDERS.map((r) => {
-          const tooLate = startsAt ? Date.parse(reminderAt(r.key, startsAt, tz)) <= Date.now() : false;
+          const tooLate = startsAt ? Date.parse(reminderAt(r.key, startsAt, tz)) <= now : false;
           return (
             <label className="chip" key={r.key}>
               <input
@@ -653,6 +655,7 @@ export function RemindersModal({
   onDone: (d: Done) => void;
 }) {
   const tz = board.timezone;
+  const now = useNow();
   const { lesson, learner } = item;
   const current = item.reminders
     .filter((r) => r.key && r.key !== 'manual' && r.status !== 'cancelled' && r.status !== 'failed')
@@ -706,7 +709,7 @@ export function RemindersModal({
             const at = reminderAt(o.key, lesson.starts_at, tz);
             const existing = item.reminders.find((r) => r.key === o.key && r.status !== 'cancelled');
             const sent = existing && (existing.status === 'sent' || existing.status === 'delivered');
-            const past = Date.parse(at) <= Date.now();
+            const past = Date.parse(at) <= now;
             const checked = keys.includes(o.key);
             const off = (past && !checked) || !!sent;
             return (
@@ -918,8 +921,9 @@ export function LessonDetails({
   busy: boolean;
 }) {
   const tz = board.timezone;
+  const now = useNow();
   const { lesson, learner } = item;
-  const upcoming = Date.parse(lesson.ends_at) > Date.now() && !['completed', 'no_show', 'cancelled', 'rescheduled'].includes(lesson.status);
+  const upcoming = Date.parse(lesson.ends_at) > now && !['completed', 'no_show', 'cancelled', 'rescheduled'].includes(lesson.status);
   const statusText: Record<string, string> = {
     scheduled: 'Booked',
     confirmed: 'Confirmed',
