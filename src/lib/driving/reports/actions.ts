@@ -32,6 +32,18 @@ import { loadBusy, loadInstructors, loadLearnersByIds, loadPlans, toLessonBrief,
 import type { BookingCheckDTO, LessonBrief, NotifyResult, SuggestDTO } from './dto';
 
 const MIN = 60 * 1000;
+
+/** One row of the lesson_audit trail. */
+interface AuditRow {
+  lesson_id: string;
+  account_id: string;
+  action: string;
+  old_status: string | null;
+  new_status: string;
+  actor: string;
+  details: Record<string, unknown>;
+}
+
 const LESSON_SELECT = '*, learner:learners(*), instructor:instructors(*)';
 const CHOOSABLE: ReminderKey[] = REMINDER_OPTIONS.map((o) => o.key);
 
@@ -334,28 +346,28 @@ export async function bookLesson(
 
   const skipped = await scheduleChosenReminders(db, lesson, input.reminders ?? [], tz);
 
-  await db.from('lesson_audit').insert(
-    [
-      oldLesson && {
-        lesson_id: oldLesson.id,
-        account_id: accountId,
-        action: 'rescheduled_by_instructor',
-        old_status: oldLesson.status,
-        new_status: 'rescheduled',
-        actor: actorUserId,
-        details: { new_lesson_id: lesson.id },
-      },
-      {
-        lesson_id: lesson.id,
-        account_id: accountId,
-        action: oldLesson ? 'created_by_reschedule' : 'created',
-        old_status: null,
-        new_status: 'confirmed',
-        actor: actorUserId,
-        details: { booked_via: 'instructor', rescheduled_from_id: oldLesson?.id ?? null, forced: !!input.force },
-      },
-    ].filter(Boolean),
-  );
+  const auditRows: AuditRow[] = [];
+  if (oldLesson) {
+    auditRows.push({
+      lesson_id: oldLesson.id,
+      account_id: accountId,
+      action: 'rescheduled_by_instructor',
+      old_status: oldLesson.status,
+      new_status: 'rescheduled',
+      actor: actorUserId,
+      details: { new_lesson_id: lesson.id },
+    });
+  }
+  auditRows.push({
+    lesson_id: lesson.id,
+    account_id: accountId,
+    action: oldLesson ? 'created_by_reschedule' : 'created',
+    old_status: null,
+    new_status: 'confirmed',
+    actor: actorUserId,
+    details: { booked_via: 'instructor', rescheduled_from_id: oldLesson?.id ?? null, forced: !!input.force },
+  });
+  await db.from('lesson_audit').insert(auditRows);
 
   const instructorName = lesson.instructor?.full_name ?? 'your instructor';
   const notification = input.notify === false
