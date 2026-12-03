@@ -41,9 +41,12 @@ export interface LearnerDTO {
   id: string;
   name: string;
   phone: string;
+  /** When they last got in touch */
   contacted_at: string;
-  /** YYYY-MM-DD in the school's timezone */
+  /** YYYY-MM-DD in the school's timezone (the latest day they got in touch) */
   contacted_date: string;
+  /** Every day in the last week they got in touch, newest first */
+  contacted_dates: string[];
   age: number | null;
   postcode: string | null;
   licence_type: 'provisional' | 'full' | 'applied' | 'none' | null;

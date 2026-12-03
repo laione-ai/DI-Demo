@@ -161,4 +161,49 @@ describe('suggestForLearner + board', () => {
     const rory = b.active.find((a) => a.learner.id === 'rory');
     if (rory) expect(rory.lesson.class_no).toBe(4); // 3 done before + this one
   });
+
+  it('lists a returning learner on each day they wrote; button taps and other accounts do not count', async () => {
+    const db = setup();
+    const longAgo = at('12:00', addDays(today, -30));
+    const twoDaysAgo = at('12:00', addDays(today, -2));
+    const nowIso = new Date().toISOString();
+    const learner = (id: string, contact: string, extra: Record<string, unknown> = {}) => ({
+      id, account_id: ACC, full_name: id, phone: `+44${id}`, contact_id: contact, created_at: longAgo,
+      lessons_completed: 0, preferred_slots: [], preferred_days: [], preferred_times: [], ...extra,
+    });
+    db.tables.learners.push(
+      learner('harsha', 'c-harsha'), // first contact a month ago, typed again today and 2 days ago
+      learner('tapper', 'c-tap'), // only tapped "Confirm" on a reminder today
+      learner('flagged', 'c-flag', { attention_at: nowIso }), // tapped "Reschedule" / agent left a note
+      learner('quiet', 'c-quiet'), // last wrote 10 days ago
+      { ...learner('elsewhere', 'c-else'), account_id: 'other-account' },
+    );
+    db.tables.conversations.push(
+      { id: 'cv-harsha', account_id: ACC, contact_id: 'c-harsha', last_message_at: nowIso },
+      { id: 'cv-tap', account_id: ACC, contact_id: 'c-tap', last_message_at: nowIso },
+      { id: 'cv-quiet', account_id: ACC, contact_id: 'c-quiet', last_message_at: at('12:00', addDays(today, -10)) },
+      { id: 'cv-else', account_id: 'other-account', contact_id: 'c-else', last_message_at: nowIso },
+    );
+    db.tables.messages.push(
+      { id: 'm1', conversation_id: 'cv-harsha', sender_type: 'customer', created_at: nowIso, interactive_reply_id: null },
+      { id: 'm2', conversation_id: 'cv-harsha', sender_type: 'bot', created_at: nowIso, interactive_reply_id: null },
+      { id: 'm3', conversation_id: 'cv-harsha', sender_type: 'customer', created_at: twoDaysAgo, interactive_reply_id: null },
+      { id: 'm4', conversation_id: 'cv-tap', sender_type: 'customer', created_at: nowIso, interactive_reply_id: 'confirm_L1' },
+      { id: 'm5', conversation_id: 'cv-quiet', sender_type: 'customer', created_at: at('12:00', addDays(today, -10)), interactive_reply_id: null },
+      { id: 'm6', conversation_id: 'cv-else', sender_type: 'customer', created_at: nowIso, interactive_reply_id: null },
+    );
+
+    const b = await loadBoard(db, ACC);
+    const ids = b.prospects.map((p) => p.id);
+    const harsha = b.prospects.find((p) => p.id === 'harsha')!;
+    expect(harsha.contacted_dates).toEqual([today, addDays(today, -2)]);
+    expect(harsha.contacted_date).toBe(today);
+    expect(ids).toContain('flagged');
+    expect(ids).not.toContain('tapper');
+    expect(ids).not.toContain('quiet');
+    expect(ids).not.toContain('elsewhere');
+    // today: amy + rory (new) + harsha + flagged; two days ago: harsha
+    expect(b.prospect_days.find((d) => d.date === today)?.count).toBe(4);
+    expect(b.prospect_days.find((d) => d.date === addDays(today, -2))?.count).toBe(1);
+  });
 });

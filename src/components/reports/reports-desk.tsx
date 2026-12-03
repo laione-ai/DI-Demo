@@ -376,7 +376,7 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
   const selDay = dayFor[tab] ?? board.today;
 
   const prospectsOn = board.prospects
-    .filter((p) => p.contacted_date === selDay)
+    .filter((p) => p.contacted_dates.includes(selDay))
     .sort((a, b) => {
       const r = RANK[a.priority] - RANK[b.priority];
       if (r) return r;

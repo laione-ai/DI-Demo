@@ -36,8 +36,12 @@ export function makeFakeDb(tables: Tables, opts: { exclusion?: boolean } = {}) {
     let payload: Row | Row[] | null = null;
     let headCount = false;
     let upsertConflict: string[] = [];
+    let sort: { k: string; asc: boolean } | null = null;
+    let win: [number, number] | null = null;
 
     const rows = () => t[table].filter((r) => filters.every((f) => f(r)));
+    // Postgres: a missing value never matches a comparison
+    const cmp = (k: string, test: (a: string) => boolean) => (r: Row) => r[k] != null && test(String(r[k]));
 
     const run = (): { data: unknown; error: unknown; count?: number } => {
       if (mode === 'insert' || mode === 'upsert') {
@@ -69,7 +73,12 @@ export function makeFakeDb(tables: Tables, opts: { exclusion?: boolean } = {}) {
         hit.forEach((r) => Object.assign(r, payload));
         return { data: hit.map((r) => withJoins(table, r, selectStr)), error: null };
       }
-      const hit = rows();
+      let hit = rows();
+      if (sort) {
+        const { k, asc } = sort;
+        hit = [...hit].sort((a, b) => (String(a[k]) < String(b[k]) ? -1 : String(a[k]) > String(b[k]) ? 1 : 0) * (asc ? 1 : -1));
+      }
+      if (win) hit = hit.slice(win[0], win[1] + 1);
       return { data: headCount ? null : hit.map((r) => withJoins(table, r, selectStr)), error: null, count: hit.length };
     };
 
@@ -108,31 +117,34 @@ export function makeFakeDb(tables: Tables, opts: { exclusion?: boolean } = {}) {
         return q;
       },
       gte(k: string, v: string) {
-        filters.push((r) => String(r[k]) >= v);
+        filters.push(cmp(k, (a) => a >= v));
         return q;
       },
       gt(k: string, v: string) {
-        filters.push((r) => String(r[k]) > v);
+        filters.push(cmp(k, (a) => a > v));
         return q;
       },
       lte(k: string, v: string) {
-        filters.push((r) => String(r[k]) <= v);
+        filters.push(cmp(k, (a) => a <= v));
         return q;
       },
       lt(k: string, v: string) {
-        filters.push((r) => String(r[k]) < v);
+        filters.push(cmp(k, (a) => a < v));
         return q;
       },
       or() {
         return q;
       },
-      order() {
+      order(k: string, o?: { ascending?: boolean }) {
+        sort = { k, asc: o?.ascending !== false };
         return q;
       },
-      limit() {
+      limit(n: number) {
+        win = [0, n - 1];
         return q;
       },
-      range() {
+      range(from: number, to: number) {
+        win = [from, to];
         return q;
       },
       async single() {

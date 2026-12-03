@@ -189,6 +189,57 @@ const LEARNER_COLUMNS =
 
 const LESSON_SELECT = '*, instructor:instructors(full_name)';
 
+const PAGE = 1000; // Supabase's default max rows per request
+const MAX_PAGES = 10;
+const IN_CHUNK = 100; // ids per .in() filter, to keep request URLs short
+
+function chunks<T>(list: T[], size = IN_CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Every message each contact typed to us since `fromIso`, newest first,
+ * keyed by contact id. Taps on our reply buttons (reminder "Confirm" etc.)
+ * are not counted as getting in touch.
+ */
+async function loadInboundTouches(db: SupabaseClient, accountId: string, fromIso: string): Promise<Map<string, string[]>> {
+  const touches = new Map<string, string[]>();
+  const { data: convs, error } = await db
+    .from('conversations')
+    .select('id, contact_id')
+    .eq('account_id', accountId)
+    .gte('last_message_at', fromIso)
+    .limit(PAGE);
+  if (error) throw error;
+  const convToContact = new Map(((convs ?? []) as Row[]).map((c) => [c.id as string, c.contact_id as string]));
+
+  for (const ids of chunks([...convToContact.keys()])) {
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const { data: msgs, error: mErr } = await db
+        .from('messages')
+        .select('conversation_id, created_at, interactive_reply_id')
+        .in('conversation_id', ids)
+        .eq('sender_type', 'customer')
+        .gte('created_at', fromIso)
+        .order('created_at', { ascending: false })
+        .range(page * PAGE, page * PAGE + PAGE - 1);
+      if (mErr) throw mErr;
+      const list = (msgs ?? []) as Row[];
+      for (const m of list) {
+        if (m.interactive_reply_id) continue;
+        const contact = convToContact.get(m.conversation_id as string);
+        if (!contact) continue;
+        if (!touches.has(contact)) touches.set(contact, []);
+        touches.get(contact)!.push(m.created_at as string);
+      }
+      if (list.length < PAGE) break;
+    }
+  }
+  return touches;
+}
+
 /** Which learners can still be sent a free-form WhatsApp message (24h window). */
 async function openWindows(db: SupabaseClient, contactIds: string[], nowMs: number): Promise<Set<string>> {
   const open = new Set<string>();
@@ -263,6 +314,7 @@ export async function buildLearners(
       phone: r.phone as string,
       contacted_at: r.created_at as string,
       contacted_date: localDate(r.created_at as string, tz),
+      contacted_dates: [localDate(r.created_at as string, tz)],
       age: (r.age as number) ?? null,
       postcode: str(r.postcode),
       licence_type: (str(r.licence_type) as LearnerDTO['licence_type']) ?? null,
@@ -383,18 +435,54 @@ export async function loadBoard(db: SupabaseClient, accountId: string, now = new
 
   const instructors = await loadInstructors(db, accountId);
 
-  // Prospects: learners who first got in touch in the last 7 days
+  // Prospects: everyone who got in touch in the last 7 days. A learner is
+  // listed on each day they first contacted us, typed a message, or were
+  // flagged for the instructor (e.g. tapped "Reschedule"). Learners are
+  // matched by phone and reused, so a returning learner's created_at can be
+  // weeks old — their messages are what put them on today's list.
   const prospectFrom = addDays(today, -(PROSPECT_DAYS - 1));
-  const { data: learnerRows, error: lErr } = await db
-    .from('learners')
-    .select(LEARNER_COLUMNS)
-    .eq('account_id', accountId)
-    .gte('created_at', new Date(localToMs(prospectFrom, '00:00', tz)).toISOString())
-    .order('created_at', { ascending: false })
-    .limit(500);
-  if (lErr) throw lErr;
-  const prospectsMap = await buildLearners(db, accountId, (learnerRows ?? []) as unknown as Row[], tz, now);
-  const prospects = [...prospectsMap.values()];
+  const fromIso = new Date(localToMs(prospectFrom, '00:00', tz)).toISOString();
+  const touches = await loadInboundTouches(db, accountId, fromIso);
+
+  const rowsById = new Map<string, Row>();
+  const addRows = (list: unknown) => {
+    for (const r of (list ?? []) as Row[]) rowsById.set(r.id as string, r);
+  };
+  const [{ data: newRows, error: nErr }, { data: flaggedRows, error: fErr }] = await Promise.all([
+    db.from('learners').select(LEARNER_COLUMNS).eq('account_id', accountId).gte('created_at', fromIso).limit(PAGE),
+    db.from('learners').select(LEARNER_COLUMNS).eq('account_id', accountId).gte('attention_at', fromIso).limit(PAGE),
+  ]);
+  if (nErr) throw nErr;
+  if (fErr) throw fErr;
+  addRows(newRows);
+  addRows(flaggedRows);
+  for (const ids of chunks([...touches.keys()])) {
+    const { data, error } = await db
+      .from('learners')
+      .select(LEARNER_COLUMNS)
+      .eq('account_id', accountId)
+      .in('contact_id', ids);
+    if (error) throw error;
+    addRows(data);
+  }
+
+  const prospectsMap = await buildLearners(db, accountId, [...rowsById.values()], tz, now);
+  const fromMs = Date.parse(fromIso);
+  const prospects: LearnerDTO[] = [];
+  for (const p of prospectsMap.values()) {
+    const row = rowsById.get(p.id)!;
+    const stamps = [
+      row.created_at as string,
+      ...(str(row.attention_at) ? [row.attention_at as string] : []),
+      ...(touches.get(row.contact_id as string) ?? []),
+    ]
+      .filter((s) => s && Date.parse(s) >= fromMs)
+      .sort((a, b) => Date.parse(b) - Date.parse(a));
+    if (!stamps.length) continue;
+    const days = [...new Set(stamps.map((s) => localDate(s, tz)))];
+    prospects.push({ ...p, contacted_at: stamps[0], contacted_date: days[0], contacted_dates: days });
+  }
+  prospects.sort((a, b) => Date.parse(b.contacted_at) - Date.parse(a.contacted_at));
 
   // Active: lessons in the next 7 days (today included)
   const activeTo = addDays(today, ACTIVE_DAYS);
@@ -421,7 +509,7 @@ export async function loadBoard(db: SupabaseClient, accountId: string, now = new
     default_lesson_minutes: config.default_lesson_minutes || 60,
     instructors: instructors.map(toInstructorDTO),
     prospects,
-    prospect_days: countByDay(prospects.map((p) => p.contacted_date), prospectFrom, PROSPECT_DAYS),
+    prospect_days: countByDay(prospects.flatMap((p) => p.contacted_dates), prospectFrom, PROSPECT_DAYS),
     active,
     active_days: countByDay(active.map((a) => localDate(a.lesson.starts_at, tz)), today, ACTIVE_DAYS),
   };
