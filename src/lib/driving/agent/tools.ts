@@ -133,7 +133,10 @@ export const DRIVING_TOOLS: ToolDefinition[] = [
     parameters: {
       type: 'object',
       properties: {
-        full_name: { type: 'string', description: "The learner's full name" },
+        full_name: {
+          type: 'string',
+          description: "The learner's full name exactly as on their driving licence or passport (not a nickname)",
+        },
         age: { type: 'integer', description: "The learner's age" },
         postcode: { type: 'string', description: "Postcode or area where learner lives" },
         licence_type: {
@@ -144,7 +147,7 @@ export const DRIVING_TOOLS: ToolDefinition[] = [
         test_status: {
           type: 'string',
           enum: ['booked', 'not_booked'],
-          description: 'Whether they already have a driving test booked',
+          description: 'Whether they have a driving test booked. If "booked", also send test_date when they give it',
         },
         test_date: {
           type: 'string',
@@ -176,7 +179,7 @@ export const DRIVING_TOOLS: ToolDefinition[] = [
         },
         goal: {
           type: 'string',
-          description: 'Learner goal (e.g., pass test, confidence building)',
+          description: 'What they want from lessons: "build confidence", "gain experience", "pass the driving test", or their own words',
         },
         preferred_days: {
           type: 'array',
@@ -702,7 +705,11 @@ export async function executeTool(
           updates.name_confirmed = true;
         }
         if (args.age) updates.age = args.age;
-        if (args.postcode) updates.postcode = (args.postcode as string).trim().toUpperCase();
+        if (args.postcode) {
+          // A UK postcode is stored in capitals; an area name ("Kingston") keeps its own casing.
+          const where = (args.postcode as string).trim();
+          updates.postcode = /^[A-Za-z]{1,2}\d/.test(where) ? where.toUpperCase() : where;
+        }
         if (args.licence_type) updates.licence_type = args.licence_type;
         if (args.experience_level) updates.experience_level = args.experience_level;
         if (args.transmission_preference) updates.transmission_preference = args.transmission_preference;

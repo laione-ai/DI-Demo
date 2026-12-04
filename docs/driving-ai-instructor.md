@@ -12,19 +12,35 @@ The agent texts like a person on the team: short messages, **one question per me
 
 ```
 Learner:  Hi, I'm looking for driving lessons. Can you give me some information?
-Agent:    Hey, thanks for getting in touch! Have you had any lessons before, or would this be your first time?
-Learner:  I've had a few, but I haven't driven for about six months.
-Agent:    No problem, we can get you back into it. Are you happy chatting in English?
+Agent:    Hi, thanks for getting in touch! Which language would you like to continue in?
 Learner:  English is fine.
-Agent:    Perfect. What's your full name?
+Agent:    Perfect. What's your full name, exactly as it appears on your driving licence or passport?
 Learner:  Ahmed Khan
 Agent:    Thanks Ahmed. How old are you?
 Learner:  24
-Agent:    And whereabouts are you based? Postcode or area is fine.
-...       (licence → manual/automatic → goal → lessons per week → days/times)
+Agent:    And whereabouts do you live? Postcode or area is fine.
+Learner:  SW17
+Agent:    Do you have a provisional or a full driving licence?
+...       (driving experience so far → goal: confidence / experience / pass the test →
+           test coming up, and when → lessons per week → dates/times for the first lesson)
 Learner:  Weekday evenings, preferably Friday.
 Agent:    Kevin's free Friday at 3 or 4pm, or Thursday at 6pm. Would any of those work?
 ```
+
+The questions, in order (`agent/intake-flow.ts`):
+
+1. Which language they'd like to continue in
+2. Full name, exactly as on their driving licence or passport
+3. Age
+4. Where they live (postcode or area)
+5. Provisional or full licence
+6. Driving / learning experience so far
+7. Goal: build confidence, gain experience, or pass the driving test
+8. Driving test coming up, and when (a "yes" without a date gets a follow-up asking for the date)
+9. Lessons per week
+10. Preferred dates / times for the first lesson (instructor booking: at least 3 options)
+
+Manual or automatic isn't asked; it's saved if the learner mentions it, and Reports flags it as "Check before the first lesson" otherwise.
 
 How it is enforced:
 
@@ -48,7 +64,9 @@ Each school picks who books lessons. The switch is at the top of the **Reports**
 | `agent` (default) | Collects details, checks the diary and books, moves and cancels lessons itself (the original behaviour). | The agent |
 | `instructor` | Collects details plus **at least 3 preferred dates and times**, then says the instructor will confirm. It has no booking tools; a booking call is also refused on the server. Requests to cancel or move a lesson are passed on with `note_for_instructor`, and a reminder's "Reschedule" button flags the lesson instead of rebooking. | The instructor, on the Reports page |
 
-The intake now also asks whether the learner has a driving test booked (and when), which drives the priority shown in Reports.
+The test date the learner gives drives the priority shown in Reports.
+
+The agent honours the inbox's per-thread pause: after **Take over** (or a handoff) it stays quiet on that conversation until **Resume AI**. A driving school never falls through to the inbox's general AI assistant, even if the driving agent errors.
 
 ## Reports page (`/reports`)
 

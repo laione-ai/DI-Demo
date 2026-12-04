@@ -7,7 +7,12 @@
 //   3. No driving button handler consumed it
 //
 // Does an indexed early-exit if driving_school_config.agent_enabled is false.
-// When isDrivingAccount is true, the generic AI auto-reply is suppressed.
+// When isDrivingAccount is true, the generic AI auto-reply is suppressed —
+// so whenever we can't tell for sure (a database error) we say true: a
+// driving school must never fall through to the generic assistant.
+//
+// Honours the inbox's per-thread pause: after "Take over", or after a
+// handoff, the agent stays quiet on that conversation until "Resume AI".
 // ============================================================
 
 import { supabaseAdmin } from '@/lib/ai/admin-client';
@@ -51,13 +56,26 @@ export async function dispatchInboundToDrivingAgent(
   const db = supabaseAdmin();
 
   // 1. Feature flag check
-  const { data: config } = await db
+  const { data: config, error: configErr } = await db
     .from('driving_school_config')
     .select('agent_enabled')
     .eq('account_id', accountId)
     .maybeSingle();
 
+  if (configErr) {
+    console.error('[driving agent] could not read driving_school_config:', configErr);
+    return { consumed: false, isDrivingAccount: true };
+  }
   if (!config?.agent_enabled) return { consumed: false, isDrivingAccount: false };
+
+  // 1b. Paused on this thread ("Take over" in the inbox, or a handoff)?
+  const { data: conv, error: convErr } = await db
+    .from('conversations')
+    .select('ai_autoreply_disabled')
+    .eq('id', conversationId)
+    .maybeSingle();
+  if (convErr) console.error('[driving agent] could not read conversation pause flag:', convErr);
+  if (conv?.ai_autoreply_disabled) return { consumed: false, isDrivingAccount: true };
 
   // 2. Rate limit check
   const rateCheck = checkRateLimit(

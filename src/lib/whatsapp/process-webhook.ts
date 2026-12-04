@@ -913,6 +913,20 @@ async function processMessage(
       isDrivingAccount = drivingResult.isDrivingAccount
     } catch (err) {
       console.error('[driving agent] dispatch failed:', err)
+      // The dispatcher blew up before it could say whether this is a
+      // driving school (e.g. its module failed to load mid-deploy). Check
+      // directly, so a driving school never falls through to the generic
+      // assistant; if even that fails, err on the side of silence.
+      try {
+        const { data, error } = await supabaseAdmin()
+          .from('driving_school_config')
+          .select('agent_enabled')
+          .eq('account_id', accountId)
+          .maybeSingle()
+        isDrivingAccount = error ? true : !!data?.agent_enabled
+      } catch {
+        isDrivingAccount = true
+      }
     }
   }
 

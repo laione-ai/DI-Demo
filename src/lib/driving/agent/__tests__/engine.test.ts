@@ -169,15 +169,15 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
     // replies with a marker for the question the prompt says is current.
     // (This tests the engine + prompt plumbing, not the real LLM.)
     const savedFor: Array<[string, Record<string, unknown>]> = [
-      ["I've had a few lessons", { experience_level: 'a few lessons, not driven for 6 months' }],
       ['English is fine', { preferred_language: 'English' }],
       ["It's Ahmed Khan", { full_name: 'Ahmed Khan' }],
       ["I'm 24", { age: 24 }],
       ['SW17', { postcode: 'SW17' }],
       ['Provisional', { licence_type: 'provisional' }],
-      ['Manual', { transmission_preference: 'manual' }],
-      ['pass my test', { goal: 'pass my test' }],
-      ['Not booked yet', { test_status: 'not_booked' }],
+      ['few lessons', { experience_level: 'a few lessons, not driven for 6 months' }],
+      ['pass my test', { goal: 'pass the driving test' }],
+      ["it's booked", { test_status: 'booked' }],
+      ['20th of January', { test_status: 'booked', test_date: '2099-01-20' }],
       ['Two a week', { lessons_per_week: 2 }],
       ['Weekday evenings', { preferred_days: ['friday'], preferred_times: ['evening'] }],
     ];
@@ -189,22 +189,23 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
         const hit = savedFor.find(([needle]) => (tail.content ?? '').includes(needle));
         if (hit) return toolCall('update_learner_profile', hit[1]);
       }
-      return text(`ASK_${questionOf(msgs)}`);
+      const followUp = system(msgs).includes('what date is your test') ? '_DATE' : '';
+      return text(`ASK_${questionOf(msgs)}${followUp}`);
     });
 
     const db = makeDb(freshLearner());
 
     const learnerMessages = [
       "Hi, I'm looking for driving lessons. Can you give me some information?",
-      "I've had a few lessons before, but I haven't driven for about six months.",
       'English is fine.',
       "It's Ahmed Khan",
       "I'm 24",
       'SW17, Tooting',
       'Provisional',
-      'Manual please',
+      "I've had a few lessons before, but I haven't driven for about six months.",
       'I want to pass my test',
-      'Not booked yet',
+      "Yes, it's booked",
+      'The 20th of January',
       'Two a week',
       'Weekday evenings would be best, preferably Friday.',
       'Friday at 6pm works for me',
@@ -218,17 +219,17 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
     }
 
     expect(replies).toEqual([
-      'ASK_Q1', // greeting + lessons before?
-      'ASK_Q2', // language
-      'ASK_Q3', // full name
-      'ASK_Q4', // age
-      'ASK_Q5', // postcode
-      'ASK_Q6', // licence
-      'ASK_Q7', // manual / automatic
-      'ASK_Q8', // goal
-      'ASK_Q9', // driving test booked?
-      'ASK_Q10', // lessons per week
-      'ASK_Q11', // days / times
+      'ASK_Q1', // greeting + which language?
+      'ASK_Q2', // full name as on licence / passport
+      'ASK_Q3', // age
+      'ASK_Q4', // where they live
+      'ASK_Q5', // provisional or full licence
+      'ASK_Q6', // driving experience so far
+      'ASK_Q7', // goal
+      'ASK_Q8', // test coming up, and when?
+      'ASK_Q8_DATE', // said "booked" without a date → asks for the date
+      'ASK_Q9', // lessons per week
+      'ASK_Q10', // dates / times for the first lesson
       'ASK_DONE', // all on file → check availability, offer slots
       'ASK_DONE', // stays there — never re-asks intake
     ]);

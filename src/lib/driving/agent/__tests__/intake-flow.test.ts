@@ -17,7 +17,6 @@ const everything = {
   postcode: 'EALING',
   licence_type: 'provisional' as const,
   experience_level: 'around 5 lessons',
-  transmission_preference: 'manual' as const,
   goal: 'pass test',
   test_status: 'booked' as const,
   test_date: '2099-01-20',
@@ -27,9 +26,9 @@ const everything = {
 };
 
 describe('getIntakeProgress — one question at a time', () => {
-  it('asks about previous lessons first, and flags the first contact', () => {
+  it('asks which language to continue in first, and flags the first contact', () => {
     const p = getIntakeProgress(blank, 0);
-    expect(p.next?.key).toBe('experience');
+    expect(p.next?.key).toBe('language');
     expect(p.firstContact).toBe(true);
     expect(p.complete).toBe(false);
   });
@@ -39,13 +38,12 @@ describe('getIntakeProgress — one question at a time', () => {
     const learner: Record<string, unknown> = { ...blank };
     const seen: string[] = [];
     const answers: Record<string, Record<string, unknown>> = {
-      experience: { experience_level: 'first time' },
       language: { language_confirmed: true },
       full_name: { full_name: 'Ahmed Khan', name_confirmed: true },
       age: { age: 24 },
       postcode: { postcode: 'SW17' },
       licence: { licence_type: 'provisional' },
-      transmission: { transmission_preference: 'manual' },
+      experience: { experience_level: 'first time' },
       goal: { goal: 'pass test' },
       test: { test_status: 'not_booked' },
       frequency: { lessons_per_week: 2 },
@@ -61,12 +59,35 @@ describe('getIntakeProgress — one question at a time', () => {
     expect(getIntakeProgress(learner, 10).complete).toBe(true);
   });
 
+  it('follows the school\'s order: language, name, age, area, licence, experience, goal, test, frequency, first lesson', () => {
+    expect(INTAKE_QUESTIONS.map((q) => q.key)).toEqual([
+      'language', 'full_name', 'age', 'postcode', 'licence', 'experience', 'goal', 'test', 'frequency', 'schedule',
+    ]);
+    expect(INTAKE_QUESTIONS.find((q) => q.key === 'full_name')?.example).toMatch(/licence or passport/);
+    expect(INTAKE_QUESTIONS.map((q) => q.key)).not.toContain('transmission');
+  });
+
+  it('every example asks exactly one question', () => {
+    for (const q of INTAKE_QUESTIONS) expect((q.example.match(/\?/g) ?? []).length, q.key).toBe(1);
+  });
+
+  it('a booked test without a date gets a follow-up for the date; "not booked" or a date settles it', () => {
+    const base = { ...everything, test_date: null };
+    const p = getIntakeProgress({ ...base, test_status: 'booked' }, 6);
+    expect(p.next?.key).toBe('test');
+    expect(p.next?.example).toMatch(/what date/i);
+    expect(getIntakeProgress({ ...base, test_status: 'not_booked' }, 6).complete).toBe(true);
+    expect(getIntakeProgress({ ...base, test_status: 'booked', test_date: '2099-01-20' }, 6).complete).toBe(true);
+    // gives up after two tries if they don't know the date
+    expect(getIntakeProgress({ ...base, test_status: 'booked' }, 6, { test: MAX_ASKS }).complete).toBe(true);
+  });
+
   it('skips questions the learner already answered up front (never re-asks)', () => {
     const p = getIntakeProgress(
-      { ...blank, experience_level: '5 lessons', full_name: 'Ahmed', name_confirmed: true, age: 24 },
+      { ...blank, language_confirmed: true, full_name: 'Ahmed', name_confirmed: true, age: 24 },
       1,
     );
-    expect(p.next?.key).toBe('language');
+    expect(p.next?.key).toBe('postcode');
     expect(p.remaining).not.toContain('age');
     expect(p.remaining).not.toContain('full_name');
   });
@@ -92,13 +113,13 @@ describe('getIntakeProgress — one question at a time', () => {
   });
 
   it('handles a missing learner row', () => {
-    expect(getIntakeProgress(null, 0).next?.key).toBe('experience');
+    expect(getIntakeProgress(null, 0).next?.key).toBe('language');
   });
 });
 
 describe('formatIntakeSection', () => {
   it('names exactly one current question and defers the rest', () => {
-    const text = formatIntakeSection(getIntakeProgress({ ...blank, experience_level: 'x' }, 1));
+    const text = formatIntakeSection(getIntakeProgress({ ...blank, language_confirmed: true }, 1));
     expect(text).toContain('CURRENT QUESTION: Q2');
     expect(text).toContain('do NOT ask these now');
     expect(text).toContain('ONE QUESTION PER MESSAGE');

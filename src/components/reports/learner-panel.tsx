@@ -103,14 +103,14 @@ export function LearnerPanel({
   const nextUpcoming = learner.upcoming[0] ?? null;
   const lastUpcoming = learner.upcoming[learner.upcoming.length - 1] ?? null;
 
+  // In the order the agent asks them
   const answers: Array<[string, { text: string; na: boolean }]> = [
-    ['Had lessons before?', answer(learner.experience)],
-    ['Language', answer(learner.language)],
-    ['Full name', answer(/^\+?[\d\s\-()]+$/.test(learner.name) ? null : learner.name)],
+    ['Language to continue in', answer(learner.language)],
+    ['Full name (as on licence / passport)', answer(/^\+?[\d\s\-()]+$/.test(learner.name) ? null : learner.name)],
     ['Age', answer(learner.age)],
-    ['Postcode / area', answer(learner.postcode)],
+    ['Where they live', answer(learner.postcode)],
     ['Licence', answer(lic?.text)],
-    ['Manual or automatic', answer(learner.transmission ? (learner.transmission === 'automatic' ? 'Automatic' : 'Manual') : null)],
+    ['Driving experience so far', answer(learner.experience)],
     ['Goal', answer(learner.goal)],
     [
       'Driving test',
@@ -119,7 +119,9 @@ export function LearnerPanel({
           ? `${longDate(learner.test_date)} (${testWhen(learner.days_to_test)})`
           : learner.test_status === 'not_booked'
             ? 'Not booked yet'
-            : null,
+            : learner.test_status === 'booked'
+              ? 'Booked, date not given'
+              : null,
       ),
     ],
     ['Lessons per week', answer(learner.lessons_per_week)],
@@ -128,6 +130,10 @@ export function LearnerPanel({
       answer([...learner.preferred_days, ...learner.preferred_times].join(', ') || null),
     ],
   ];
+  // Not asked any more; shown only when the learner mentioned it
+  if (learner.transmission) {
+    answers.push(['Manual or automatic', answer(learner.transmission === 'automatic' ? 'Automatic' : 'Manual')]);
+  }
 
   return (
     <aside className={`panel${open ? ' open' : ''}`} role="dialog" aria-modal="true" aria-labelledby="panelTitle" aria-hidden={!open}>
@@ -195,7 +201,9 @@ export function LearnerPanel({
             <div>
               <b>{learner.priority} priority</b>
               <span>
-                {learner.days_to_test === null || learner.days_to_test < 0
+                {learner.days_to_test === null && learner.test_status === 'booked'
+                  ? 'They have a test booked but not the date yet, so priority may be higher. Worth asking.'
+                  : learner.days_to_test === null || learner.days_to_test < 0
                   ? 'No driving test booked yet.'
                   : `Driving test ${testWhen(learner.days_to_test)}. ${
                       learner.priority === 'High'
@@ -221,7 +229,7 @@ export function LearnerPanel({
           )}
           <SumRow
             ic="id"
-            label="Provisional licence"
+            label="Driving licence"
             value={lic?.text ?? 'Not asked yet'}
             sub={lic?.sub ?? null}
             cls={lic?.cls ?? 'na'}
@@ -229,8 +237,16 @@ export function LearnerPanel({
           <SumRow
             ic="cal"
             label="Driving test"
-            value={learner.test_date ? longDate(learner.test_date) : 'Not booked yet'}
-            sub={learner.test_date ? `Test ${testWhen(learner.days_to_test)}` : learner.test_status === 'not_booked' ? 'They have not booked a test yet' : 'Not asked yet'}
+            value={learner.test_date ? longDate(learner.test_date) : learner.test_status === 'booked' ? 'Booked' : 'Not booked yet'}
+            sub={
+              learner.test_date
+                ? `Test ${testWhen(learner.days_to_test)}`
+                : learner.test_status === 'booked'
+                  ? 'They have a test booked but have not given the date'
+                  : learner.test_status === 'not_booked'
+                    ? 'They have not booked a test yet'
+                    : 'Not asked yet'
+            }
           />
           <SumRow
             ic="pin"
@@ -242,8 +258,8 @@ export function LearnerPanel({
           <SumRow
             ic="car"
             label="Car type"
-            value={learner.transmission ? (learner.transmission === 'automatic' ? 'Automatic' : 'Manual') : 'Not asked yet'}
-            sub={learner.transmission ? `Wants lessons in ${learner.transmission === 'automatic' ? 'an automatic' : 'a manual'} car` : null}
+            value={learner.transmission ? (learner.transmission === 'automatic' ? 'Automatic' : 'Manual') : 'Not mentioned'}
+            sub={learner.transmission ? `Wants lessons in ${learner.transmission === 'automatic' ? 'an automatic' : 'a manual'} car` : 'Check before the first lesson'}
             cls={learner.transmission ? undefined : 'na'}
           />
         </dl>

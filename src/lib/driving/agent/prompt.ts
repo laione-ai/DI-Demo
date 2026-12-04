@@ -150,7 +150,8 @@ export function buildDrivingAgentPrompt(ctx: PromptContext): string {
     } else if (nameIsUnconfirmed) {
       parts.push(
         `The learner's WhatsApp profile name is "${learnerName}" (not confirmed yet). ` +
-        `When you reach the name question, ask for their full name naturally — you can check if "${learnerName}" is right.`
+        `Use it to greet them if you like, but when you reach the name question, ask for their full name exactly as it appears ` +
+        `on their driving licence or passport — a WhatsApp name is often just a first name or nickname.`
       );
     } else {
       parts.push(`You are speaking with: ${learnerName}`);
@@ -213,11 +214,12 @@ export function buildDrivingAgentPrompt(ctx: PromptContext): string {
   parts.push(
     `NEW CLIENT ENQUIRY:\n` +
     `Get to know a new learner through a relaxed back-and-forth, one question per message, in this order: ` +
-    `lessons before or first time → preferred language → full name → age → postcode/area → provisional or full licence → ` +
-    `manual or automatic → goal (test or confidence) → driving test booked? → lessons per week → ` +
+    `language to continue in → full name as on their licence/passport → age → where they live → provisional or full licence → ` +
+    `driving experience so far → goal (build confidence, gain experience or pass the test) → driving test coming up, and when → ` +
+    `lessons per week → ` +
     (instructorBooks
-      ? `at least 3 dates and times that suit them. Then thank them: the instructor will confirm the lesson. Skip anything already on file. `
-      : `days/times that suit them. Then check real availability and suggest slots. Skip anything already on file. `) +
+      ? `at least 3 dates and times that suit them for the first lesson. Then thank them: the instructor will confirm the lesson. Skip anything already on file. `
+      : `dates/times that suit them for the first lesson. Then check real availability and suggest slots. Skip anything already on file. `) +
     `The INTAKE PROGRESS block below tells you exactly which single question is next.`
   );
 
