@@ -31,7 +31,7 @@ export function makeFakeDb(tables: Tables, opts: { exclusion?: boolean } = {}) {
 
   function query(table: string) {
     const filters: Array<(r: Row) => boolean> = [];
-    let mode: 'select' | 'update' | 'insert' | 'upsert' = 'select';
+    let mode: 'select' | 'update' | 'insert' | 'upsert' | 'delete' = 'select';
     let selectStr = '*';
     let payload: Row | Row[] | null = null;
     let headCount = false;
@@ -68,6 +68,11 @@ export function makeFakeDb(tables: Tables, opts: { exclusion?: boolean } = {}) {
         }
         return { data: list.map((r) => withJoins(table, r, selectStr)), error: null };
       }
+      if (mode === 'delete') {
+        const hit = rows();
+        t[table] = t[table].filter((r) => !hit.includes(r));
+        return { data: hit, error: null };
+      }
       if (mode === 'update') {
         const hit = rows();
         hit.forEach((r) => Object.assign(r, payload));
@@ -102,6 +107,10 @@ export function makeFakeDb(tables: Tables, opts: { exclusion?: boolean } = {}) {
       update(p: Row) {
         mode = 'update';
         payload = p;
+        return q;
+      },
+      delete() {
+        mode = 'delete';
         return q;
       },
       eq(k: string, v: unknown) {

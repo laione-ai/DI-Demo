@@ -9,9 +9,10 @@ import {
   suggestForLearner,
   sendLearnerMessage,
   explainSendError,
+  setAvailability,
   ReportsError,
 } from '../actions';
-import { loadBoard } from '../data';
+import { loadBoard, loadCalendar } from '../data';
 import { addDays, localDate, localToMs } from '../logic';
 
 const TZ = 'Europe/London';
@@ -205,5 +206,85 @@ describe('suggestForLearner + board', () => {
     // today: amy + rory (new) + harsha + flagged; two days ago: harsha
     expect(b.prospect_days.find((d) => d.date === today)?.count).toBe(4);
     expect(b.prospect_days.find((d) => d.date === addDays(today, -2))?.count).toBe(1);
+  });
+});
+
+describe('setAvailability (the instructor sets their hours in the diary)', () => {
+  it('a day off with a lesson booked asks first, then saves with force; diary and AI booking respect it', async () => {
+    const db = setup();
+    const off = { instructor_id: 'kev', from: day, mode: 'off' as const, note: 'Holiday' };
+    await expect(setAvailability(db, ACC, off)).rejects.toMatchObject({ status: 409, code: 'conflicts' });
+    try {
+      await setAvailability(db, ACC, off);
+    } catch (e) {
+      const conflicts = (e as ReportsError).extra.conflicts as Array<{ learner_name: string; problem: string }>;
+      expect(conflicts[0]).toMatchObject({ learner_name: 'Rory Williams' });
+      expect(conflicts[0].problem).toContain('Holiday');
+    }
+    expect(db.tables.instructor_availability).toHaveLength(0); // nothing saved yet
+
+    const res = await setAvailability(db, ACC, { ...off, force: true });
+    expect(res).toMatchObject({ days: 1, from: day, to: day });
+    expect(db.tables.instructor_availability[0]).toMatchObject({ available_date: day, start_time: null, end_time: null, reason: 'Holiday' });
+    expect(db.tables.lessons.find((l) => l.id === 'L1')!.status).toBe('confirmed'); // lessons are never cancelled for you
+
+    const cal = await loadCalendar(db, ACC, day, addDays(day, -1), addDays(day, 1));
+    expect(cal.instructors[0].plan).toMatchObject({ open: false, custom: true, reason: 'Holiday' });
+    expect(cal.instructors[0].normal).toEqual({ start: '09:00', end: '19:00' });
+    expect(cal.days.find((d) => d.date === day)?.mark).toBe('off');
+
+    const s = await suggestForLearner(db, ACC, 'amy');
+    expect(s.checks[0].reason).toContain('Holiday');
+    expect(s.options.every((o) => localDate(o.start, TZ) !== day)).toBe(true);
+  });
+
+  it('times you can\'t do on a normal day are avoided; back to normal removes the change', async () => {
+    const db = setup();
+    await setAvailability(db, ACC, { instructor_id: 'kev', from: day, mode: 'normal', blocks: [{ start: '14:00', end: '15:30' }], note: 'Dentist' });
+    expect(db.tables.instructor_availability[0]).toMatchObject({ start_time: '09:00', end_time: '19:00', reason: 'Dentist' });
+    const check = await checkBooking(db, ACC, { instructorId: 'kev', startsAt: at('14:30'), endsAt: at('15:30') });
+    expect(check.warnings.join(' ')).toContain('not available');
+
+    await setAvailability(db, ACC, { instructor_id: 'kev', from: day, mode: 'normal' });
+    expect(db.tables.instructor_availability).toHaveLength(0);
+  });
+
+  it('sets a run of days in one go (different hours), and refuses days that have gone', async () => {
+    const db = setup();
+    const from = addDays(day, 7);
+    const res = await setAvailability(db, ACC, { instructor_id: 'kev', from, to: addDays(from, 4), mode: 'custom', start: '12:00', end: '20:00' });
+    expect(res.days).toBe(5);
+    expect(db.tables.instructor_availability).toHaveLength(5);
+    // saving again replaces rather than duplicating
+    await setAvailability(db, ACC, { instructor_id: 'kev', from, to: addDays(from, 4), mode: 'custom', start: '10:00', end: '16:00' });
+    expect(db.tables.instructor_availability).toHaveLength(5);
+    expect(db.tables.instructor_availability.every((r) => r.start_time === '10:00')).toBe(true);
+
+    await expect(setAvailability(db, ACC, { instructor_id: 'kev', from: addDays(today, -1), mode: 'off' })).rejects.toMatchObject({ code: 'past' });
+    await expect(setAvailability(db, ACC, { instructor_id: 'kev', from: day, mode: 'custom', start: '18:00', end: '09:00' })).rejects.toThrow('after the start');
+    await expect(setAvailability(db, ACC, { instructor_id: 'nobody', from: day, mode: 'off' })).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('loadBoard windows (the arrows on the 7-day strip)', () => {
+  it('defaults to the last 7 days / next 7 days and can look back or ahead', async () => {
+    const db = setup();
+    const b = await loadBoard(db, ACC);
+    expect(b.prospect_from).toBe(addDays(today, -6));
+    expect(b.active_from).toBe(today);
+
+    // a lesson that already happened shows when looking back
+    db.tables.lessons.push({ id: 'Lold', account_id: ACC, learner_id: 'rory', instructor_id: 'kev', starts_at: at('10:00', addDays(today, -4)), ends_at: at('11:00', addDays(today, -4)), duration_minutes: 60, status: 'completed', lesson_type: 'standard' });
+    const back = await loadBoard(db, ACC, new Date(), { activeFrom: addDays(today, -7) });
+    expect(back.active_from).toBe(addDays(today, -7));
+    expect(back.active.map((a) => a.lesson.id)).toContain('Lold');
+    expect(back.active_days).toHaveLength(7);
+
+    // prospects can't run past today; earlier windows only count that week
+    const ahead = await loadBoard(db, ACC, new Date(), { prospectFrom: addDays(today, 10) });
+    expect(ahead.prospect_from).toBe(addDays(today, -6));
+    const earlier = await loadBoard(db, ACC, new Date(), { prospectFrom: addDays(today, -13) });
+    expect(earlier.prospect_from).toBe(addDays(today, -13));
+    expect(earlier.prospects.map((p) => p.id)).not.toContain('amy'); // amy got in touch today
   });
 });

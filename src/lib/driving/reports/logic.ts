@@ -4,6 +4,7 @@
 //   - priority from the driving test date
 //   - class "stage" for a learner
 //   - an instructor's working plan for a day (hours, breaks, day off)
+//   - turning the instructor's "my availability" choice into overrides
 //   - warnings / clashes for a proposed booking
 //   - reminder times for the instructor-chosen reminders
 //   - "AI booking": check the learner's preferred dates/times against
@@ -122,6 +123,8 @@ export interface DayPlan {
   breaks: BreakPeriod[];
   /** Why it differs from the normal week (from the instructor's override), if any. */
   reason: string | null;
+  /** True when the instructor changed this day (an override), false for the normal week. */
+  custom: boolean;
 }
 
 export interface OverrideRow {
@@ -147,6 +150,7 @@ export function dayPlanFor(
       end: open ? override.end_time!.slice(0, 5) : null,
       breaks: (override.breaks ?? []).map((b) => ({ start: b.start.slice(0, 5), end: b.end.slice(0, 5) })),
       reason: override.reason ?? null,
+      custom: true,
     };
   }
   const hours = defaultHours?.[weekdayKey(dateIso)] ?? null;
@@ -157,7 +161,66 @@ export function dayPlanFor(
     end: hours ? hours.end.slice(0, 5) : null,
     breaks: [],
     reason: null,
+    custom: false,
   };
+}
+
+// -------------------------------------------------------
+// "My availability": the instructor changes a day (or a run of days)
+// -------------------------------------------------------
+
+export type AvailabilityMode = 'normal' | 'off' | 'custom';
+
+export interface AvailabilityDeclaration {
+  /** normal = the usual weekly hours; off = not working; custom = different hours. */
+  mode: AvailabilityMode;
+  /** For 'custom': HH:MM */
+  start?: string | null;
+  end?: string | null;
+  /** Times they can't do within the day (lunch, an appointment…). */
+  blocks?: BreakPeriod[];
+  /** Shown in the diary, e.g. "Holiday", "Dentist". */
+  note?: string | null;
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** A problem with the declaration, in plain words, or null when it's fine. */
+export function validateDeclaration(d: AvailabilityDeclaration): string | null {
+  if (!['normal', 'off', 'custom'].includes(d.mode)) return 'Pick normal hours, not working, or different hours.';
+  if (d.mode === 'custom') {
+    if (!d.start || !HHMM.test(d.start) || !d.end || !HHMM.test(d.end)) return 'Enter a start and finish time, like 09:00 and 17:30.';
+    if (toMinutes(d.start) >= toMinutes(d.end)) return 'The finish time must be after the start time.';
+  }
+  const blocks = d.mode === 'off' ? [] : d.blocks ?? [];
+  if (blocks.length > 8) return 'That is a lot of separate times. Add 8 at most.';
+  for (const b of blocks) {
+    if (!HHMM.test(b.start) || !HHMM.test(b.end)) return 'Each time you can\'t do needs a start and finish, like 13:00 to 14:00.';
+    if (toMinutes(b.start) >= toMinutes(b.end)) return 'Each time you can\'t do must finish after it starts.';
+  }
+  if ((d.note ?? '').length > 120) return 'Keep the note under 120 characters.';
+  return null;
+}
+
+/**
+ * The override row for one date, or null when the day should simply follow
+ * the normal weekly hours (no override).
+ */
+export function overrideFor(
+  d: AvailabilityDeclaration,
+  defaultHours: WeeklyHours | null | undefined,
+  dateIso: string,
+): OverrideRow | null {
+  const note = d.note?.trim() || null;
+  const blocks = [...(d.mode === 'off' ? [] : d.blocks ?? [])].sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
+  if (d.mode === 'off') return { available_date: dateIso, start_time: null, end_time: null, breaks: [], reason: note };
+  if (d.mode === 'custom') {
+    return { available_date: dateIso, start_time: d.start!, end_time: d.end!, breaks: blocks, reason: note };
+  }
+  const hours = defaultHours?.[weekdayKey(dateIso)] ?? null;
+  if (!hours) return null; // normally not working that weekday: nothing to change
+  if (!blocks.length && !note) return null; // exactly the normal week
+  return { available_date: dateIso, start_time: hours.start.slice(0, 5), end_time: hours.end.slice(0, 5), breaks: blocks, reason: note };
 }
 
 // -------------------------------------------------------
@@ -198,7 +261,7 @@ export function planWarnings(plan: DayPlan | undefined, startMs: number, endMs: 
   }
   for (const b of plan.breaks) {
     if (toMinutes(startLocal) < toMinutes(b.end) && toMinutes(endLocal) > toMinutes(b.start)) {
-      warnings.push(`Overlaps a break (${b.start}–${b.end}).`);
+      warnings.push(`Overlaps a time marked not available (${b.start}–${b.end}).`);
     }
   }
   return warnings;
@@ -295,7 +358,7 @@ function blocker(input: SuggestInput, startMs: number): string | null {
     return `Outside working hours (${plan.start}–${plan.end}).`;
   }
   const br = plan.breaks.find((b) => s < toMinutes(b.end) && e > toMinutes(b.start));
-  if (br) return `During a break (${br.start}–${br.end}).`;
+  if (br) return `Not available then (${br.start}–${br.end}).`;
   const clash = findClash(busy, startMs, endMs);
   if (clash) return `Already booked (${describeBusy(clash, tz)}).`;
   return null;

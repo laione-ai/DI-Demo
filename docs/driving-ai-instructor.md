@@ -79,13 +79,15 @@ The agent honours the inbox's per-thread pause: after **Take over** (or a handof
 
 The instructor's Learner Desk, built from the approved HTML design, with live data.
 
-- **Diary**: dates across the top, time down the side, a column per instructor; working hours, breaks and days off are shaded. Click a booking for its details (class, type, priority, reminders) with **Cancel booking**, **Reschedule**, **Send reminder** and **Book next class**.
 - **Daily Prospective Learners**: who got in touch in the last 7 days, most urgent first (test in under 2 weeks is High, under 4 weeks Medium). The summary shows licence, test date, area and car type, every answer from the WhatsApp chat, and their preferred dates and times.
   - **AI booking** checks each preferred date/time against the instructor's real diary, says why one isn't free, and offers the nearest free time. Extra picks are added if there are fewer than 3.
   - **Manual booking** takes any start and end time to the minute (e.g. 10:47–11:47). A clash blocks it; outside working hours or in a break only warns ("Book anyway").
   - **Send message** sends a WhatsApp message (also shown in the Inbox).
   - **Review completed** (bottom left) marks the learner with a green tick and edge in the list. It also clears any note the agent left for the instructor.
 - **Active Learners**: lessons in the next 7 days, each showing whether a reminder was sent or set and whether the next lesson is booked. The summary has **Set reminders** (day before 6pm, morning 8am, 2 hours before, or send now), **Reschedule**, **Cancel booking** and **Book next class**.
+- **Arrows** either side of each 7-day strip show the week before or after. Prospects can go back up to a year (not past today); Active Learners can go back (lessons that already happened, with Message and Book next class only) or ahead. "Back to this week" returns to the default.
+- **Diary** (below the two lists): dates across the top, time down the side, a column per instructor; working hours, times not available and days off are shaded. Click a booking for its details (class, type, priority, reminders) with **Cancel booking**, **Reschedule**, **Send reminder** and **Book next class**. Every pop-up has a close button (top right), as well as Esc and clicking outside.
+- **Set hours** (in the diary, today or later): normal hours, **not working**, or **different hours**, plus **times you can't do** (lunch, an appointment) and a note (e.g. "Holiday"), for one day or every day up to a chosen date. Saved as `instructor_availability` overrides, so the diary, the manual-booking warnings, **AI booking** and the WhatsApp agent (when it books) all use them. If booked lessons fall outside the new hours, they're listed first ("Save anyway"); lessons are never cancelled automatically. Changed days show a dot on the diary's date strip, days off show "Off", and the column header shows "Changed" with the note.
 - Every booking, move and cancellation is sent to the learner on WhatsApp (unless unticked), and the page refreshes every 30 seconds.
 - WhatsApp only allows normal messages within 24 hours of the learner's last message. The page warns when that window is closed.
 

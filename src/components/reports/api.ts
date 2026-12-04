@@ -1,6 +1,7 @@
 // Reports — calls to /api/driving/reports/*
 
 import type {
+  AvailabilityConflictDTO,
   BoardDTO,
   BookingCheckDTO,
   CalendarDTO,
@@ -33,7 +34,13 @@ const BASE = '/api/driving/reports';
 const post = <T>(url: string, body: unknown) => call<T>(url, { method: 'POST', body: JSON.stringify(body) });
 
 export const reportsApi = {
-  board: () => call<BoardDTO>(BASE),
+  board: (w: { prospectFrom?: string | null; activeFrom?: string | null } = {}) => {
+    const q = new URLSearchParams();
+    if (w.prospectFrom) q.set('pfrom', w.prospectFrom);
+    if (w.activeFrom) q.set('afrom', w.activeFrom);
+    const qs = q.toString();
+    return call<BoardDTO>(qs ? `${BASE}?${qs}` : BASE);
+  },
   calendar: (date: string, from: string, to: string) =>
     call<CalendarDTO>(`${BASE}/calendar?date=${date}&from=${from}&to=${to}`),
   suggest: (learnerId: string, instructorId?: string | null, durationMinutes?: number) =>
@@ -66,6 +73,21 @@ export const reportsApi = {
   message: (learnerId: string, text: string) => post<{ notification: NotifyResult }>(`${BASE}/message`, { learner_id: learnerId, text }),
   review: (learnerId: string, reviewed: boolean) =>
     post<{ reviewed_at: string | null }>(`${BASE}/review`, { learner_id: learnerId, reviewed }),
+  setAvailability: (body: {
+    instructor_id: string;
+    from: string;
+    to?: string | null;
+    mode: 'normal' | 'off' | 'custom';
+    start?: string | null;
+    end?: string | null;
+    blocks?: Array<{ start: string; end: string }>;
+    note?: string | null;
+    force?: boolean;
+  }) =>
+    call<{ days: number; from: string; to: string; conflicts: AvailabilityConflictDTO[] }>(`${BASE}/availability`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
   setBookingSystem: (bookingSystem: BookingSystem) =>
     call<{ booking_system: BookingSystem }>(`${BASE}/settings`, { method: 'PUT', body: JSON.stringify({ booking_system: bookingSystem }) }),
 };

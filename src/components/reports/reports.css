@@ -88,9 +88,9 @@ html[data-mode="light"] .ld {
 .ld .cal-scroll { max-height: 560px; overflow: auto; border-top: 1px solid var(--line); }
 .ld .cal-grid { display: grid; grid-template-columns: 58px minmax(0, 1fr); position: relative; }
 .ld .cal-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr); }
-.ld .cal-colhead { position: sticky; top: 0; z-index: 3; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; height: 40px; padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); font-weight: 700; font-size: 15px; }
+.ld .cal-colhead { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 58px; padding: 6px 8px 6px 10px; background: var(--surface); border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); font-weight: 700; font-size: 15px; }
 .ld .cal-colhead small { color: var(--muted); font-weight: 400; font-size: 13px; white-space: nowrap; }
-.ld .cal-gutter-head { position: sticky; top: 0; z-index: 3; height: 40px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.ld .cal-gutter-head { position: sticky; top: 0; z-index: 3; height: 58px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .ld .cal-times { position: relative; }
 .ld .cal-time { position: absolute; right: 8px; transform: translateY(-50%); font-size: 12px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ld .cal-col { position: relative; border-left: 1px solid var(--line); background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--hour) - 1px), var(--line) calc(var(--hour) - 1px), var(--line) var(--hour)); }
@@ -348,6 +348,39 @@ html[data-mode="light"] .ld {
 @keyframes ld-toast-in { from { opacity: 0; transform: translateY(-12px); } }
 @keyframes ld-shimmer { to { background-position: -200% 0; } }
 
+/* ---- 7-day strip arrows ---- */
+.ld .dates-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; gap: 8px; align-items: stretch; }
+.ld .strip-arrow { display: grid; place-items: center; min-height: 44px; padding: 0; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); cursor: pointer; transition: border-color .2s, transform .15s; }
+.ld .strip-arrow:hover:not(:disabled) { border-color: var(--accent); }
+.ld .strip-arrow:active:not(:disabled) { transform: scale(.96); }
+.ld .strip-arrow:disabled { opacity: .35; cursor: default; }
+.ld .back-link { margin: 0 0 0 10px; min-height: 0; font-size: 15px; }
+.ld .dc.wait { opacity: .5; }
+
+/* ---- close button on every pop-up ---- */
+.ld .modal { position: relative; }
+.ld .modal h2 { padding-right: 48px; }
+.ld .m-x { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 44px; height: 44px; border: 2px solid var(--line-2); border-radius: 12px; background: var(--surface); color: var(--ink); cursor: pointer; transition: border-color .2s, transform .15s; }
+.ld .m-x:hover { border-color: var(--accent); }
+.ld .m-x:active { transform: scale(.96); }
+
+/* ---- availability in the diary ---- */
+.ld .cal-who { display: grid; gap: 1px; min-width: 0; }
+.ld .cal-who small { overflow: hidden; text-overflow: ellipsis; }
+.ld .cal-who .changed { font-style: normal; font-weight: 700; color: var(--blue-ink); }
+.ld .hours-btn { min-height: 38px; min-width: 0; padding: 0 9px; display: inline-flex; gap: 6px; font-size: 13px; white-space: nowrap; }
+.ld .cal-strip .dchip { position: relative; }
+.ld .cal-strip .dchip.mark-off:not([aria-selected="true"]) { background: repeating-linear-gradient(135deg, var(--hatch) 0 6px, transparent 6px 12px); background-color: var(--surface-2); }
+.ld .dmark { font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--muted); text-transform: uppercase; }
+.ld .dchip[aria-selected="true"] .dmark { color: inherit; }
+.ld .ddot { position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+.ld .dchip[aria-selected="true"] .ddot { background: var(--on-accent); }
+.ld .legend-dot { border-radius: 50% !important; background: var(--blue); }
+.ld .block-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.ld .block-row > span { color: var(--muted); font-weight: 700; }
+.ld .add-block { justify-self: start; margin-top: 2px; }
+.ld input.text-in { width: 100%; min-height: 50px; padding: 8px 12px; border: 2px solid var(--line-2); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
+
 @media (max-width: 720px) {
   .ld .board { --pad: 16px; }
   .ld .cal-scroll { max-height: 440px; }
@@ -364,6 +397,14 @@ html[data-mode="light"] .ld {
   .ld .bar-in { padding-block: 10px; }
   .ld .cal-head, .ld .cal-strip, .ld .cal-day-title, .ld .cal-legend { padding-inline: 14px; }
   .ld .cal-cols { grid-auto-columns: minmax(150px, 1fr); }
+  .ld .dates-row { grid-template-columns: 24px minmax(0, 1fr) 24px; gap: 3px; }
+  .ld .dates { gap: 3px; }
+  .ld .dates .dchip { border-width: 1.5px; }
+  .ld .dates .dw { font-size: 11px; }
+  .ld .dates .dw.is-today { font-size: 10px; letter-spacing: -.03em; }
+  .ld .strip-arrow { border-radius: 10px; border-width: 1.5px; }
+  .ld .hours-btn span { display: none; }
+  .ld .back-link { display: block; margin: 4px 0 0; }
 }
 @media (max-width: 640px) {
   .ld .panel { top: auto; left: 0; width: 100%; max-height: 92dvh; border-radius: 20px 20px 0 0; transform: translateY(104%); box-shadow: 0 -12px 40px rgba(0, 0, 0, .25); }
@@ -386,6 +427,12 @@ html[data-mode="light"] .ld {
   .ld .modal { padding: 20px; }
   .ld .row2 { grid-template-columns: 1fr; }
   .ld .answers > div { grid-template-columns: 1fr; gap: 2px; }
+  /* times you can't do: give both boxes room for "01:00 PM" */
+  .ld .block-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; gap: 6px; }
+  .ld .block-row > span { display: none; }
+  .ld .block-row input[type="time"] { padding-inline: 8px; font-size: 15px; }
+  .ld .block-row input[type="time"]::-webkit-calendar-picker-indicator { display: none; }
+  .ld .m-x { top: 12px; right: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ld *, .ld *::before, .ld *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

@@ -6,8 +6,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ActiveItemDTO,
+  AvailabilityConflictDTO,
   BoardDTO,
   BookingCheckDTO,
+  CalendarDTO,
   LearnerDTO,
   LessonBrief,
   ReminderDTO,
@@ -19,6 +21,7 @@ import { reportsApi, ApiError, notifyText } from './api';
 import { useNow } from './use-now';
 import {
   addDays,
+  daysBetween,
   durationLabel,
   firstName,
   hhmmOf,
@@ -1003,6 +1006,261 @@ export function LessonDetails({
       <button className="sr-only" onClick={onClose}>
         Close
       </button>
+    </>
+  );
+}
+
+// -------------------------------------------------------
+// My availability (from the diary): normal hours, not working, or
+// different hours, plus times they can't do — for one day or a run.
+// Saved as an override that the diary, booking checks, AI booking and
+// the WhatsApp agent all use.
+// -------------------------------------------------------
+
+type DiaryInstructor = CalendarDTO['instructors'][number];
+type AvailMode = 'normal' | 'off' | 'custom';
+
+function weekdayName(dateIso: string): string {
+  return new Intl.DateTimeFormat('en-GB', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${dateIso}T12:00:00Z`));
+}
+
+export function AvailabilityModal({
+  instructor,
+  date,
+  board,
+  onClose,
+  onDone,
+}: {
+  instructor: DiaryInstructor;
+  date: string;
+  board: BoardDTO;
+  onClose: () => void;
+  onDone: (d: Done) => void;
+}) {
+  const tz = board.timezone;
+  const { plan, normal } = instructor;
+  const startMode: AvailMode = !plan.custom
+    ? 'normal'
+    : !plan.open
+      ? 'off'
+      : normal && plan.start === normal.start && plan.end === normal.end
+        ? 'normal'
+        : 'custom';
+  const [mode, setMode] = useState<AvailMode>(startMode);
+  const [start, setStart] = useState(plan.open && plan.start ? plan.start : normal?.start ?? '09:00');
+  const [end, setEnd] = useState(plan.open && plan.end ? plan.end : normal?.end ?? '17:00');
+  const [blocks, setBlocks] = useState<Array<{ start: string; end: string }>>(plan.open ? plan.breaks : []);
+  const [note, setNote] = useState(plan.custom ? plan.reason ?? '' : '');
+  const [repeat, setRepeat] = useState(false);
+  const [until, setUntil] = useState(addDays(date, 6));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [conflicts, setConflicts] = useState<AvailabilityConflictDTO[] | null>(null);
+
+  // Any change means the clash check has to run again
+  const touch = <T,>(set: (v: T) => void) => (v: T) => {
+    set(v);
+    setConflicts(null);
+    setError(null);
+  };
+
+  const day = weekdayName(date);
+  const normalText = normal ? `${normal.start} to ${normal.end}` : 'not working';
+  const working = mode === 'custom' || (mode === 'normal' && !!normal);
+  const lastDay = repeat ? until : date;
+  const dayCount = daysBetween(date, lastDay) + 1;
+
+  const save = async (force = false) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await reportsApi.setAvailability({
+        instructor_id: instructor.id,
+        from: date,
+        to: lastDay,
+        mode,
+        start: mode === 'custom' ? start : null,
+        end: mode === 'custom' ? end : null,
+        blocks: working ? blocks.filter((b) => b.start && b.end) : [],
+        note: note.trim() || null,
+        force,
+      });
+      const span = res.days === 1 ? longDate(res.from) : `${res.days} days, ${shortDate(res.from)} to ${shortDate(res.to)}`;
+      const left = res.conflicts.length;
+      onDone({
+        message:
+          `Availability saved for ${span}.` +
+          (left ? ` ${left === 1 ? '1 booked lesson still needs' : `${left} booked lessons still need`} moving or cancelling.` : ''),
+        bad: left > 0,
+      });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && e.body.code === 'conflicts') {
+        setConflicts((e.body.conflicts as AvailabilityConflictDTO[]) ?? []);
+      } else {
+        setError(e instanceof Error ? e.message : 'Could not save your availability.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <h2 id="mTitle">Your availability</h2>
+      <p className="m-sub">
+        <b>{instructor.name}</b>, {longDate(date)}. Normally {normalText} on {day}s.
+      </p>
+
+      <fieldset className="field">
+        <legend>On this day</legend>
+        <div className="opts" role="radiogroup">
+          <label className="opt">
+            <input type="radio" name="avMode" checked={mode === 'normal'} onChange={() => touch(setMode)('normal')} data-autofocus={mode === 'normal' || undefined} />
+            <span>
+              <b>Normal hours</b>
+              <small>{normal ? `${normal.start} to ${normal.end}` : `You don't normally work on ${day}s`}</small>
+            </span>
+          </label>
+          <label className="opt">
+            <input type="radio" name="avMode" checked={mode === 'off'} onChange={() => touch(setMode)('off')} data-autofocus={mode === 'off' || undefined} />
+            <span>
+              <b>Not working</b>
+              <small>Day off, holiday, or not available at all</small>
+            </span>
+          </label>
+          <label className="opt">
+            <input type="radio" name="avMode" checked={mode === 'custom'} onChange={() => touch(setMode)('custom')} data-autofocus={mode === 'custom' || undefined} />
+            <span>
+              <b>Different hours</b>
+              <small>Start later, finish earlier, or work a day you normally don&apos;t</small>
+            </span>
+          </label>
+        </div>
+      </fieldset>
+
+      {mode === 'custom' && (
+        <div className="row2">
+          <div className="field">
+            <label htmlFor="avStart">Start</label>
+            <input id="avStart" type="time" step={60} value={start} onChange={(e) => touch(setStart)(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="avEnd">Finish</label>
+            <input id="avEnd" type="time" step={60} value={end} onChange={(e) => touch(setEnd)(e.target.value)} />
+          </div>
+        </div>
+      )}
+
+      {working && (
+        <fieldset className="field">
+          <legend>Times you can&apos;t do</legend>
+          <span className="hint">Lunch, an appointment, school run… Nothing gets booked in these.</span>
+          {blocks.map((b, i) => (
+            <div className="block-row" key={i}>
+              <input
+                type="time"
+                step={60}
+                aria-label={`From (time ${i + 1})`}
+                value={b.start}
+                onChange={(e) => touch(setBlocks)(blocks.map((x, j) => (j === i ? { ...x, start: e.target.value } : x)))}
+              />
+              <span aria-hidden="true">to</span>
+              <input
+                type="time"
+                step={60}
+                aria-label={`Until (time ${i + 1})`}
+                value={b.end}
+                onChange={(e) => touch(setBlocks)(blocks.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)))}
+              />
+              <button type="button" className="icon-btn" aria-label={`Remove time ${i + 1}`} onClick={() => touch(setBlocks)(blocks.filter((_, j) => j !== i))}>
+                <Icon name="x" />
+              </button>
+            </div>
+          ))}
+          {blocks.length < 8 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm add-block"
+              onClick={() => touch(setBlocks)([...blocks, { start: '13:00', end: '14:00' }])}
+            >
+              <Icon name="calplus" />
+              Add a time you can&apos;t do
+            </button>
+          )}
+        </fieldset>
+      )}
+
+      <div className="field">
+        <label htmlFor="avNote">Note (optional)</label>
+        <input
+          id="avNote"
+          className="text-in"
+          type="text"
+          maxLength={120}
+          value={note}
+          placeholder={mode === 'off' ? 'e.g. Holiday' : 'e.g. Dentist at 2'}
+          onChange={(e) => touch(setNote)(e.target.value)}
+        />
+        <span className="hint">Shown in your diary.</span>
+      </div>
+
+      <fieldset className="field">
+        <legend>Which days</legend>
+        <div className="chips">
+          <label className="chip">
+            <input type="radio" name="avRepeat" checked={!repeat} onChange={() => touch(setRepeat)(false)} />
+            <span>Just {shortDate(date)}</span>
+          </label>
+          <label className="chip">
+            <input type="radio" name="avRepeat" checked={repeat} onChange={() => touch(setRepeat)(true)} />
+            <span>Every day until…</span>
+          </label>
+        </div>
+        {repeat && (
+          <>
+            <input
+              type="date"
+              aria-label="Last day"
+              min={date}
+              max={addDays(date, 91)}
+              value={until}
+              onChange={(e) => touch(setUntil)(e.target.value || date)}
+            />
+            <span className="hint">
+              {dayCount} days, {shortDate(date)} to {shortDate(lastDay)}.
+              {mode === 'normal' ? ' Each day keeps its own usual hours.' : ''}
+            </span>
+          </>
+        )}
+      </fieldset>
+
+      {conflicts && conflicts.length > 0 && (
+        <div className="check warn" role="alert">
+          <Icon name="warn" />
+          <span>
+            {conflicts.length === 1 ? 'This booked lesson falls outside these hours:' : 'These booked lessons fall outside these hours:'}
+            <ul>
+              {conflicts.map((c) => (
+                <li key={c.lesson_id}>
+                  {c.learner_name}, {shortDate(localDate(c.starts_at, tz))} {timeStr(c.starts_at, tz)} to {timeStr(c.ends_at, tz)}
+                </li>
+              ))}
+            </ul>
+            They stay booked. Save anyway, then move or cancel them from the diary.
+          </span>
+        </div>
+      )}
+      <ErrorBox text={error} />
+
+      <div className="m-foot">
+        <button className="btn btn-ghost" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn btn-primary" onClick={() => save(!!conflicts?.length)} disabled={saving}>
+          <Icon name="check" />
+          {saving ? 'Saving…' : conflicts?.length ? 'Save anyway' : 'Save'}
+        </button>
+      </div>
     </>
   );
 }

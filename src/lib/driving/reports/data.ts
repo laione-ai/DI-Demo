@@ -15,6 +15,7 @@ import {
   priorityFor,
   stageFor,
   REMINDER_OPTIONS,
+  weekdayKey,
   type Busy,
   type DayPlan,
   type OverrideRow,
@@ -24,6 +25,7 @@ import type {
   BoardDTO,
   CalendarDTO,
   DayCount,
+  DayMark,
   InstructorDTO,
   LearnerDTO,
   LessonBrief,
@@ -204,7 +206,12 @@ function chunks<T>(list: T[], size = IN_CHUNK): T[][] {
  * keyed by contact id. Taps on our reply buttons (reminder "Confirm" etc.)
  * are not counted as getting in touch.
  */
-async function loadInboundTouches(db: SupabaseClient, accountId: string, fromIso: string): Promise<Map<string, string[]>> {
+async function loadInboundTouches(
+  db: SupabaseClient,
+  accountId: string,
+  fromIso: string,
+  endIso: string,
+): Promise<Map<string, string[]>> {
   const touches = new Map<string, string[]>();
   const { data: convs, error } = await db
     .from('conversations')
@@ -223,6 +230,7 @@ async function loadInboundTouches(db: SupabaseClient, accountId: string, fromIso
         .in('conversation_id', ids)
         .eq('sender_type', 'customer')
         .gte('created_at', fromIso)
+        .lt('created_at', endIso)
         .order('created_at', { ascending: false })
         .range(page * PAGE, page * PAGE + PAGE - 1);
       if (mErr) throw mErr;
@@ -428,10 +436,27 @@ async function buildItems(
 // Board (both tabs)
 // -------------------------------------------------------
 
-export async function loadBoard(db: SupabaseClient, accountId: string, now = new Date()): Promise<BoardDTO> {
+export interface BoardWindows {
+  /** First day of the prospects' 7-day window (default: 6 days ago). */
+  prospectFrom?: string | null;
+  /** First day of the active learners' 7-day window (default: today). */
+  activeFrom?: string | null;
+}
+
+/** How far back the arrows can go. */
+const MAX_LOOKBACK_DAYS = 365;
+
+export async function loadBoard(
+  db: SupabaseClient,
+  accountId: string,
+  now = new Date(),
+  windows: BoardWindows = {},
+): Promise<BoardDTO> {
   const config: DrivingSchoolConfig = await loadSchoolConfig(db, accountId);
   const tz = config.school_timezone || 'Europe/London';
   const today = localDate(now, tz);
+  const earliest = addDays(today, -MAX_LOOKBACK_DAYS);
+  const clampDate = (d: string, lo: string, hi: string) => (d < lo ? lo : d > hi ? hi : d);
 
   const instructors = await loadInstructors(db, accountId);
 
@@ -440,17 +465,24 @@ export async function loadBoard(db: SupabaseClient, accountId: string, now = new
   // flagged for the instructor (e.g. tapped "Reschedule"). Learners are
   // matched by phone and reused, so a returning learner's created_at can be
   // weeks old — their messages are what put them on today's list.
-  const prospectFrom = addDays(today, -(PROSPECT_DAYS - 1));
+  // (The arrows move the 7-day window; it can't run past today.)
+  const prospectFrom = clampDate(
+    windows.prospectFrom ?? addDays(today, -(PROSPECT_DAYS - 1)),
+    earliest,
+    addDays(today, -(PROSPECT_DAYS - 1)),
+  );
+  const prospectEnd = addDays(prospectFrom, PROSPECT_DAYS); // exclusive
   const fromIso = new Date(localToMs(prospectFrom, '00:00', tz)).toISOString();
-  const touches = await loadInboundTouches(db, accountId, fromIso);
+  const endIso = new Date(localToMs(prospectEnd, '00:00', tz)).toISOString();
+  const touches = await loadInboundTouches(db, accountId, fromIso, endIso);
 
   const rowsById = new Map<string, Row>();
   const addRows = (list: unknown) => {
     for (const r of (list ?? []) as Row[]) rowsById.set(r.id as string, r);
   };
   const [{ data: newRows, error: nErr }, { data: flaggedRows, error: fErr }] = await Promise.all([
-    db.from('learners').select(LEARNER_COLUMNS).eq('account_id', accountId).gte('created_at', fromIso).limit(PAGE),
-    db.from('learners').select(LEARNER_COLUMNS).eq('account_id', accountId).gte('attention_at', fromIso).limit(PAGE),
+    db.from('learners').select(LEARNER_COLUMNS).eq('account_id', accountId).gte('created_at', fromIso).lt('created_at', endIso).limit(PAGE),
+    db.from('learners').select(LEARNER_COLUMNS).eq('account_id', accountId).gte('attention_at', fromIso).lt('attention_at', endIso).limit(PAGE),
   ]);
   if (nErr) throw nErr;
   if (fErr) throw fErr;
@@ -468,6 +500,7 @@ export async function loadBoard(db: SupabaseClient, accountId: string, now = new
 
   const prospectsMap = await buildLearners(db, accountId, [...rowsById.values()], tz, now);
   const fromMs = Date.parse(fromIso);
+  const endMs = Date.parse(endIso);
   const prospects: LearnerDTO[] = [];
   for (const p of prospectsMap.values()) {
     const row = rowsById.get(p.id)!;
@@ -476,7 +509,7 @@ export async function loadBoard(db: SupabaseClient, accountId: string, now = new
       ...(str(row.attention_at) ? [row.attention_at as string] : []),
       ...(touches.get(row.contact_id as string) ?? []),
     ]
-      .filter((s) => s && Date.parse(s) >= fromMs)
+      .filter((s) => s && Date.parse(s) >= fromMs && Date.parse(s) < endMs)
       .sort((a, b) => Date.parse(b) - Date.parse(a));
     if (!stamps.length) continue;
     const days = [...new Set(stamps.map((s) => localDate(s, tz)))];
@@ -484,14 +517,16 @@ export async function loadBoard(db: SupabaseClient, accountId: string, now = new
   }
   prospects.sort((a, b) => Date.parse(b.contacted_at) - Date.parse(a.contacted_at));
 
-  // Active: lessons in the next 7 days (today included)
-  const activeTo = addDays(today, ACTIVE_DAYS);
+  // Active: lessons in a 7-day window (default: today and the next 6 days).
+  // Looking back, lessons that already happened are shown too.
+  const activeFrom = clampDate(windows.activeFrom ?? today, earliest, addDays(today, MAX_LOOKBACK_DAYS));
+  const activeTo = addDays(activeFrom, ACTIVE_DAYS);
   const { data: lessonRows, error: aErr } = await db
     .from('lessons')
     .select(LESSON_SELECT)
     .eq('account_id', accountId)
-    .in('status', [...ACTIVE_STATUSES])
-    .gte('starts_at', new Date(localToMs(today, '00:00', tz)).toISOString())
+    .in('status', activeFrom < today ? [...ACTIVE_STATUSES, 'completed', 'no_show'] : [...ACTIVE_STATUSES])
+    .gte('starts_at', new Date(localToMs(activeFrom, '00:00', tz)).toISOString())
     .lt('starts_at', new Date(localToMs(activeTo, '00:00', tz)).toISOString())
     .order('starts_at', { ascending: true })
     .limit(500);
@@ -508,10 +543,12 @@ export async function loadBoard(db: SupabaseClient, accountId: string, now = new
     agent_enabled: !!config.agent_enabled,
     default_lesson_minutes: config.default_lesson_minutes || 60,
     instructors: instructors.map(toInstructorDTO),
+    prospect_from: prospectFrom,
+    active_from: activeFrom,
     prospects,
     prospect_days: countByDay(prospects.flatMap((p) => p.contacted_dates), prospectFrom, PROSPECT_DAYS),
     active,
-    active_days: countByDay(active.map((a) => localDate(a.lesson.starts_at, tz)), today, ACTIVE_DAYS),
+    active_days: countByDay(active.map((a) => localDate(a.lesson.starts_at, tz)), activeFrom, ACTIVE_DAYS),
   };
 }
 
@@ -535,12 +572,23 @@ export async function loadCalendar(
   const tz = config.school_timezone || 'Europe/London';
   const instructors = await loadInstructors(db, accountId);
 
-  const withPlans = await Promise.all(
-    instructors.map(async (i) => {
-      const plans = await loadPlans(db, accountId, i, date, date);
-      return { ...toInstructorDTO(i), plan: plans[date] };
-    }),
-  );
+  // Each instructor's plan for every day on the strip (and the picked day)
+  const lo = date < from ? date : from;
+  const hi = date > to ? date : to;
+  const allPlans = await Promise.all(instructors.map((i) => loadPlans(db, accountId, i, lo, hi)));
+  const withPlans = instructors.map((i, n) => {
+    const usual = i.default_hours?.[weekdayKey(date)] ?? null;
+    return {
+      ...toInstructorDTO(i),
+      plan: allPlans[n][date],
+      normal: usual ? { start: usual.start.slice(0, 5), end: usual.end.slice(0, 5) } : null,
+    };
+  });
+  const markFor = (d: string): DayMark => {
+    const plans = allPlans.map((p) => p[d]).filter(Boolean);
+    if (plans.length && plans.every((p) => !p.open)) return 'off';
+    return plans.some((p) => p.custom) ? 'changed' : 'normal';
+  };
 
   // Counts for the strip
   const { data: stripRows } = await db
@@ -555,7 +603,7 @@ export async function loadCalendar(
     ((stripRows ?? []) as Row[]).map((r) => localDate(r.starts_at as string, tz)),
     from,
     daysBetween(from, to) + 1,
-  );
+  ).map((d) => ({ ...d, mark: markFor(d.date) }));
 
   // The day's lessons
   const { data: dayRows, error } = await db

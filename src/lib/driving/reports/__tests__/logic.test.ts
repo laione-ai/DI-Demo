@@ -3,6 +3,8 @@ import {
   priorityFor,
   stageFor,
   dayPlanFor,
+  overrideFor,
+  validateDeclaration,
   planWarnings,
   findClash,
   reminderTimeFor,
@@ -80,10 +82,10 @@ describe('dayPlanFor + planWarnings', () => {
   });
 
   it('warns (but does not block) outside hours, in a break, or on a day off', () => {
-    const p: DayPlan = { date: TODAY, open: true, start: '09:00', end: '17:00', breaks: [{ start: '12:00', end: '13:00' }], reason: null };
+    const p: DayPlan = { date: TODAY, open: true, start: '09:00', end: '17:00', breaks: [{ start: '12:00', end: '13:00' }], reason: null, custom: false };
     expect(planWarnings(p, localToMs(TODAY, '10:47', TZ), localToMs(TODAY, '11:47', TZ), TZ)).toEqual([]);
     expect(planWarnings(p, localToMs(TODAY, '16:30', TZ), localToMs(TODAY, '17:30', TZ), TZ)[0]).toContain('Outside working hours');
-    expect(planWarnings(p, localToMs(TODAY, '11:30', TZ), localToMs(TODAY, '12:30', TZ), TZ)[0]).toContain('break');
+    expect(planWarnings(p, localToMs(TODAY, '11:30', TZ), localToMs(TODAY, '12:30', TZ), TZ)[0]).toContain('not available');
     expect(planWarnings({ ...p, open: false, reason: 'Annual leave' }, 0, 1, TZ)[0]).toContain('Annual leave');
   });
 });
@@ -168,5 +170,42 @@ describe('suggestTimes — AI booking from the learner\'s preferences', () => {
     const r = suggestTimes(input({ busy, prefs: [{ date: '2099-12-12', from: '09:00', to: '12:00' }] }));
     expect(r.checks[0].status).toBe('available');
     expect(localTime(r.checks[0].option!.start, TZ)).toBe('10:30');
+  });
+});
+
+describe('availability declarations', () => {
+  const MON = '2099-12-07'; // a Monday
+  const SUN = '2099-12-13';
+
+  it('normal hours with nothing else = no override (the weekly pattern)', () => {
+    expect(overrideFor({ mode: 'normal' }, HOURS, MON)).toBeNull();
+    expect(overrideFor({ mode: 'normal', blocks: [{ start: '13:00', end: '14:00' }] }, HOURS, SUN)).toBeNull(); // not a working day anyway
+  });
+
+  it('normal hours plus times they cannot do keeps the usual hours', () => {
+    const row = overrideFor({ mode: 'normal', blocks: [{ start: '15:00', end: '16:00' }, { start: '12:00', end: '13:00' }], note: 'Dentist' }, HOURS, MON)!;
+    expect(row).toMatchObject({ available_date: MON, reason: 'Dentist' });
+    expect(row.start_time).toBe(dayPlanFor(HOURS, undefined, MON).start);
+    expect(row.breaks).toEqual([{ start: '12:00', end: '13:00' }, { start: '15:00', end: '16:00' }]); // sorted
+  });
+
+  it('not working and different hours', () => {
+    expect(overrideFor({ mode: 'off', note: ' Holiday ', blocks: [{ start: '10:00', end: '11:00' }] }, HOURS, MON)).toEqual({
+      available_date: MON, start_time: null, end_time: null, breaks: [], reason: 'Holiday',
+    });
+    expect(overrideFor({ mode: 'custom', start: '13:00', end: '19:30' }, HOURS, SUN)).toMatchObject({ start_time: '13:00', end_time: '19:30', reason: null });
+  });
+
+  it('a changed day is marked custom', () => {
+    expect(dayPlanFor(HOURS, undefined, MON).custom).toBe(false);
+    expect(dayPlanFor(HOURS, { available_date: MON, start_time: null, end_time: null }, MON).custom).toBe(true);
+  });
+
+  it('explains what is wrong in plain words', () => {
+    expect(validateDeclaration({ mode: 'custom', start: '10:00' })).toMatch(/start and finish/);
+    expect(validateDeclaration({ mode: 'custom', start: '17:00', end: '09:00' })).toMatch(/after the start/);
+    expect(validateDeclaration({ mode: 'normal', blocks: [{ start: '14:00', end: '13:00' }] })).toMatch(/finish after it starts/);
+    expect(validateDeclaration({ mode: 'off', blocks: [{ start: 'x', end: 'y' }] })).toBeNull(); // blocks ignored on a day off
+    expect(validateDeclaration({ mode: 'custom', start: '07:45', end: '20:15', blocks: [{ start: '12:00', end: '12:30' }], note: 'Short day' })).toBeNull();
   });
 });

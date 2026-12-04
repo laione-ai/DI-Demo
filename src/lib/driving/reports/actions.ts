@@ -20,16 +20,22 @@ import { countCompletedLessons, transitionLesson } from '../lesson-service';
 import { REQUIRED_LESSONS_FOR_TEST } from '../agent/guards';
 import {
   addDays,
+  dayPlanFor,
+  daysBetween,
   findClash,
   localDate,
+  localToMs,
+  overrideFor,
   planWarnings,
+  validateDeclaration,
+  type AvailabilityDeclaration,
   reminderTimeFor,
   suggestTimes,
   REMINDER_OPTIONS,
   REMINDER_SEQUENCE,
 } from './logic';
 import { loadBusy, loadInstructors, loadLearnersByIds, loadPlans, toLessonBrief, ACTIVE_STATUSES } from './data';
-import type { BookingCheckDTO, LessonBrief, NotifyResult, SuggestDTO } from './dto';
+import type { AvailabilityConflictDTO, BookingCheckDTO, LessonBrief, NotifyResult, SuggestDTO } from './dto';
 
 const MIN = 60 * 1000;
 
@@ -651,4 +657,119 @@ export async function suggestForLearner(
     checks: result.checks,
     options: result.options,
   };
+}
+
+// -------------------------------------------------------
+// "My availability": the instructor changes a day (or a run of days).
+// Saved as instructor_availability overrides, which the diary, the
+// booking checks, AI booking and the WhatsApp agent all read.
+// -------------------------------------------------------
+
+/** Longest run of days that can be set in one go. */
+const MAX_AVAILABILITY_DAYS = 92;
+
+export interface AvailabilityInput extends AvailabilityDeclaration {
+  instructor_id: string;
+  from: string;
+  /** Last day (inclusive); defaults to `from`. */
+  to?: string | null;
+  /** Save even if booked lessons fall outside the new hours. */
+  force?: boolean;
+}
+
+export async function setAvailability(
+  db: SupabaseClient,
+  accountId: string,
+  input: AvailabilityInput,
+  now = new Date(),
+): Promise<{ days: number; from: string; to: string; conflicts: AvailabilityConflictDTO[] }> {
+  const config = await loadSchoolConfig(db, accountId);
+  const tz = config.school_timezone || 'Europe/London';
+  const today = localDate(now, tz);
+
+  const instructor = (await loadInstructors(db, accountId)).find((i) => i.id === input.instructor_id);
+  if (!instructor) throw new ReportsError('Instructor not found.', 404, 'not_found');
+
+  const from = input.from;
+  const to = input.to || from;
+  if (from < today) throw new ReportsError("Days that have already gone can't be changed.", 400, 'past');
+  if (to < from) throw new ReportsError('The last day must be on or after the first day.');
+  if (daysBetween(from, to) + 1 > MAX_AVAILABILITY_DAYS) {
+    throw new ReportsError(`Set up to ${MAX_AVAILABILITY_DAYS} days at a time.`);
+  }
+  const problem = validateDeclaration(input);
+  if (problem) throw new ReportsError(problem);
+
+  const dates: string[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
+  const rows = dates.map((d) => ({ date: d, row: overrideFor(input, instructor.default_hours, d) }));
+
+  // Booked lessons that would end up outside the new hours
+  const { data: lessonRows, error: lErr } = await db
+    .from('lessons')
+    .select('id, starts_at, ends_at, status, learner:learners(full_name)')
+    .eq('account_id', accountId)
+    .eq('instructor_id', instructor.id)
+    .in('status', [...ACTIVE_STATUSES])
+    .gte('starts_at', new Date(localToMs(from, '00:00', tz)).toISOString())
+    .lt('starts_at', new Date(localToMs(addDays(to, 1), '00:00', tz)).toISOString());
+  if (lErr) throw lErr;
+  const conflicts: AvailabilityConflictDTO[] = [];
+  for (const l of (lessonRows ?? []) as Array<Record<string, unknown>>) {
+    const startsAt = l.starts_at as string;
+    const endsAt = l.ends_at as string;
+    if (Date.parse(endsAt) <= now.getTime()) continue;
+    const day = localDate(startsAt, tz);
+    const row = rows.find((r) => r.date === day)?.row ?? undefined;
+    const plan = dayPlanFor(instructor.default_hours, row, day);
+    const warnings = planWarnings(plan, Date.parse(startsAt), Date.parse(endsAt), tz);
+    if (warnings.length) {
+      const learner = l.learner as { full_name?: string } | null;
+      conflicts.push({
+        lesson_id: l.id as string,
+        learner_name: learner?.full_name ?? 'A learner',
+        starts_at: startsAt,
+        ends_at: endsAt,
+        problem: warnings[0],
+      });
+    }
+  }
+  conflicts.sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
+  if (conflicts.length && !input.force) {
+    throw new ReportsError(
+      conflicts.length === 1
+        ? '1 booked lesson falls outside these hours.'
+        : `${conflicts.length} booked lessons fall outside these hours.`,
+      409,
+      'conflicts',
+      { conflicts },
+    );
+  }
+
+  // Write: days back to normal lose their override; the rest are saved
+  const clear = rows.filter((r) => !r.row).map((r) => r.date);
+  const save = rows.filter((r) => r.row).map((r) => ({
+    instructor_id: instructor.id,
+    account_id: accountId,
+    available_date: r.date,
+    start_time: r.row!.start_time,
+    end_time: r.row!.end_time,
+    breaks: r.row!.breaks ?? [],
+    reason: r.row!.reason ?? null,
+  }));
+  if (clear.length) {
+    const { error } = await db
+      .from('instructor_availability')
+      .delete()
+      .eq('instructor_id', instructor.id)
+      .eq('account_id', accountId)
+      .in('available_date', clear);
+    if (error) throw error;
+  }
+  if (save.length) {
+    const { error } = await db.from('instructor_availability').upsert(save, { onConflict: 'instructor_id,available_date' });
+    if (error) throw error;
+  }
+
+  return { days: dates.length, from, to, conflicts };
 }

@@ -2,6 +2,8 @@
 
 // Reports — the diary: dates across the top, time running down.
 // Pick a date to see every booking that day; click a booking for details.
+// "Set hours" lets the instructor change their availability for the day
+// (today or later); changed days are marked on the date strip.
 
 import { useEffect, useMemo, useRef } from 'react';
 import type { ActiveItemDTO, CalendarDTO } from '@/lib/driving/reports/dto';
@@ -20,6 +22,7 @@ export function DayCalendar({
   onShift,
   onToday,
   onOpen,
+  onEditHours,
 }: {
   data: CalendarDTO | null;
   date: string;
@@ -28,6 +31,8 @@ export function DayCalendar({
   onShift: (days: number) => void;
   onToday: () => void;
   onOpen: (item: ActiveItemDTO) => void;
+  /** Open the availability editor for this instructor on the shown day. */
+  onEditHours: (instructorId: string) => void;
 }) {
   const tz = data?.timezone ?? 'Europe/London';
   const now = useNow();
@@ -98,14 +103,15 @@ export function DayCalendar({
       <div className="cal-strip" ref={stripRef} role="tablist" aria-label="Pick a day in the diary">
         {(data?.days ?? []).map((d) => {
           const sel = d.date === date;
+          const markText = d.mark === 'off' ? ', not working' : d.mark === 'changed' ? ', hours changed' : '';
           return (
             <button
               key={d.date}
-              className="dchip"
+              className={`dchip${d.mark !== 'normal' ? ` mark-${d.mark}` : ''}`}
               role="tab"
               aria-selected={sel}
               tabIndex={sel ? 0 : -1}
-              aria-label={`${longDate(d.date)}, ${d.count === 0 ? 'no bookings' : d.count === 1 ? '1 booking' : `${d.count} bookings`}`}
+              aria-label={`${longDate(d.date)}, ${d.count === 0 ? 'no bookings' : d.count === 1 ? '1 booking' : `${d.count} bookings`}${markText}`}
               onClick={() => onPickDate(d.date)}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -119,6 +125,8 @@ export function DayCalendar({
               <span className="dw">{data && d.date === data.today ? 'Today' : weekday3(d.date)}</span>
               <span className="dn">{dayNum(d.date)}</span>
               <span className={`dc${d.count === 0 ? ' zero' : ''}`}>{d.count}</span>
+              {d.mark === 'off' && <span className="dmark">Off</span>}
+              {d.mark === 'changed' && <span className="ddot" aria-hidden="true" />}
             </button>
           );
         })}
@@ -164,11 +172,23 @@ export function DayCalendar({
               {data.instructors.map((inst) => {
                 const mine = items.filter((it) => it.lesson.instructor_id === inst.id);
                 const plan = inst.plan;
+                const canEdit = date >= data.today;
                 return (
                   <div key={inst.id}>
                     <div className="cal-colhead">
-                      <span>{inst.name}</span>
-                      <small>{plan.open ? `${plan.start}–${plan.end}` : 'Day off'}</small>
+                      <span className="cal-who">
+                        {inst.name}
+                        <small>
+                          {plan.open ? `${plan.start}–${plan.end}` : 'Not working'}
+                          {plan.custom && <em className="changed"> · Changed{plan.reason ? `: ${plan.reason}` : ''}</em>}
+                        </small>
+                      </span>
+                      {canEdit && (
+                        <button className="icon-btn hours-btn" onClick={() => onEditHours(inst.id)} aria-label={`Set ${inst.name}'s hours for ${longDate(date)}`}>
+                          <Icon name="pencil" />
+                          <span>Set hours</span>
+                        </button>
+                      )}
                     </div>
                     <div className="cal-col" style={{ height, ['--hour' as string]: `${60 * PX_PER_MIN}px` }}>
                       {!plan.open && (
@@ -183,7 +203,7 @@ export function DayCalendar({
                           {minutesOf(plan.end) < endMin && <div className="cal-off" style={{ top: y(plan.end), height: height - y(plan.end) }} />}
                           {plan.breaks.map((b) => (
                             <div key={b.start} className="cal-break" style={{ top: y(b.start), height: (minutesOf(b.end) - minutesOf(b.start)) * PX_PER_MIN }}>
-                              Break
+                              Not available
                             </div>
                           ))}
                         </>
@@ -227,7 +247,8 @@ export function DayCalendar({
         <span><i style={{ background: 'var(--high)' }} />High priority</span>
         <span><i style={{ background: 'var(--med)' }} />Medium</span>
         <span><i style={{ background: 'var(--low)' }} />Low</span>
-        <span><i style={{ background: 'repeating-linear-gradient(135deg, var(--line-2) 0 3px, transparent 3px 6px)' }} />Not working / break</span>
+        <span><i style={{ background: 'repeating-linear-gradient(135deg, var(--line-2) 0 3px, transparent 3px 6px)' }} />Not working / not available</span>
+        <span><i className="legend-dot" />Hours changed</span>
       </div>
     </section>
   );

@@ -8,6 +8,7 @@
 
 import type { ActiveItemDTO, BoardDTO, LearnerDTO, LessonBrief } from '@/lib/driving/reports/dto';
 import { Icon } from './icons';
+import { useNow } from './use-now';
 import { initials, localDate, longDate, ordinal, relDay, shortDate, timeStr, firstName } from './format';
 import { lessonTypeLabel, ReminderList, WindowWarning } from './modals';
 
@@ -95,12 +96,15 @@ export function LearnerPanel({
   onAction: (a: PanelAction, lesson?: LessonBrief) => void;
   onOpenLesson: (lesson: LessonBrief) => void;
 }) {
+  const now = useNow();
   if (!learner) return <aside className="panel" aria-hidden="true" />;
   const tz = board.timezone;
   const isActive = !!item;
   const lic = learner.licence_type ? LICENCE[learner.licence_type] : null;
   const reviewed = !!learner.reviewed_at;
   const nextUpcoming = learner.upcoming[0] ?? null;
+  // A lesson that has already happened can't be cancelled, moved or reminded
+  const lessonOver = !!item && (Date.parse(item.lesson.ends_at) <= now || ['completed', 'no_show'].includes(item.lesson.status));
   const lastUpcoming = learner.upcoming[learner.upcoming.length - 1] ?? null;
 
   // In the order the agent asks them
@@ -347,22 +351,28 @@ export function LearnerPanel({
                 <Icon name="chat" />
                 Message
               </button>
-              <button className="btn btn-danger-outline" onClick={() => onAction('cancel', item.lesson)}>
-                <Icon name="ban" />
-                Cancel booking
-              </button>
-              <button className="btn btn-outline" onClick={() => onAction('reschedule', item.lesson)}>
-                <Icon name="move" />
-                Reschedule
-              </button>
-              <button className="btn btn-outline" onClick={() => onAction('next', lastUpcoming ?? item.lesson)}>
+              {!lessonOver && (
+                <>
+                  <button className="btn btn-danger-outline" onClick={() => onAction('cancel', item.lesson)}>
+                    <Icon name="ban" />
+                    Cancel booking
+                  </button>
+                  <button className="btn btn-outline" onClick={() => onAction('reschedule', item.lesson)}>
+                    <Icon name="move" />
+                    Reschedule
+                  </button>
+                </>
+              )}
+              <button className={`btn ${lessonOver ? 'btn-primary' : 'btn-outline'}`} onClick={() => onAction('next', lastUpcoming ?? item.lesson)}>
                 <Icon name="calplus" />
                 Book next class
               </button>
-              <button className="btn btn-primary" onClick={() => onAction('reminders', item.lesson)}>
-                <Icon name="bell" />
-                Set reminders
-              </button>
+              {!lessonOver && (
+                <button className="btn btn-primary" onClick={() => onAction('reminders', item.lesson)}>
+                  <Icon name="bell" />
+                  Set reminders
+                </button>
+              )}
             </>
           ) : (
             <>

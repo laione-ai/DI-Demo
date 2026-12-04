@@ -18,11 +18,12 @@ import type { ActiveItemDTO, BoardDTO, CalendarDTO, LearnerDTO, LessonBrief } fr
 import type { BookingSystem } from '@/lib/driving/types';
 import { Icon, PlateLogo } from './icons';
 import { reportsApi } from './api';
-import { addDays, dayNum, initials, localDate, longDate, ordinal, shortDate, timeStr, weekday3 } from './format';
+import { addDays, dayNum, daysBetween, initials, localDate, longDate, ordinal, shortDate, timeStr, weekday3 } from './format';
 import { DayCalendar } from './day-calendar';
 import { LearnerPanel, PriorityPill, StagePill, type PanelAction } from './learner-panel';
 import {
   AiBookingModal,
+  AvailabilityModal,
   CancelModal,
   LessonDetails,
   ManualBookingModal,
@@ -43,7 +44,8 @@ type ModalState =
   | { kind: 'message'; learnerId: string }
   | { kind: 'reminders'; lessonId: string }
   | { kind: 'cancel'; lessonId: string }
-  | { kind: 'lesson'; lessonId: string };
+  | { kind: 'lesson'; lessonId: string }
+  | { kind: 'hours'; instructorId: string; date: string };
 
 interface Toast {
   id: number;
@@ -60,6 +62,8 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
   const [stripFrom, setStripFrom] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('prospective');
   const [dayFor, setDayFor] = useState<Record<Tab, string | null>>({ prospective: null, active: null });
+  // First day of each tab's 7-day window (null = the default: last 7 days / next 7 days)
+  const [windowFrom, setWindowFrom] = useState<Record<Tab, string | null>>({ prospective: null, active: null });
   const [panel, setPanel] = useState<{ learnerId: string; lessonId: string | null } | null>(null);
   const [modal, setModal] = useState<ModalState | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -82,7 +86,7 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
   // ---------------- data ----------------
   const loadBoard = useCallback(async () => {
     try {
-      const b = await reportsApi.board();
+      const b = await reportsApi.board({ prospectFrom: windowFrom.prospective, activeFrom: windowFrom.active });
       setBoard(b);
       setBoardError(null);
       setCalDate((d) => d ?? b.today);
@@ -91,7 +95,7 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
     } catch (e) {
       setBoardError(e instanceof Error ? e.message : 'Could not load Reports.');
     }
-  }, []);
+  }, [windowFrom]);
 
   const loadCalendar = useCallback(async () => {
     if (!calDate || !stripFrom) return;
@@ -370,9 +374,30 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
 
   const tz = board.timezone;
   const isP = tab === 'prospective';
-  const strip = Array.from({ length: 7 }, (_, i) => addDays(board.today, isP ? i - 6 : i));
-  const countFor = (d: string) =>
-    isP ? board.prospect_days.find((x) => x.date === d)?.count ?? 0 : board.active_days.find((x) => x.date === d)?.count ?? 0;
+  const defaultFrom = isP ? addDays(board.today, -6) : board.today;
+  const latestFrom = isP ? defaultFrom : addDays(board.today, 364); // prospects can't run past today
+  const tabFrom = windowFrom[tab] ?? (isP ? board.prospect_from : board.active_from);
+  const strip = Array.from({ length: 7 }, (_, i) => addDays(tabFrom, i));
+  const atDefault = tabFrom === defaultFrom;
+  const canNext = tabFrom < latestFrom;
+  const moveWindow = (days: number) => {
+    let from = addDays(tabFrom, days);
+    if (from > latestFrom) from = latestFrom;
+    const shift = daysBetween(tabFrom, from);
+    setWindowFrom((w) => ({ ...w, [tab]: from === defaultFrom ? null : from }));
+    setDayFor((d) => ({ ...d, [tab]: addDays(d[tab] ?? board.today, shift) }));
+  };
+  const resetWindow = () => {
+    setWindowFrom((w) => ({ ...w, [tab]: null }));
+    setDayFor((d) => ({ ...d, [tab]: board.today }));
+  };
+  const windowCounts = (isP ? board.prospect_from : board.active_from) === tabFrom;
+  const countFor = (d: string): number | null =>
+    !windowCounts
+      ? null // still loading this window
+      : isP
+        ? board.prospect_days.find((x) => x.date === d)?.count ?? 0
+        : board.active_days.find((x) => x.date === d)?.count ?? 0;
   const selDay = dayFor[tab] ?? board.today;
 
   const prospectsOn = board.prospects
@@ -430,6 +455,10 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
         return modalItem ? (
           <LessonDetails item={modalItem} board={board} busy={busy === 'remind'} onClose={closeModal} onAction={(a) => onLessonAction(modalItem, a)} />
         ) : null;
+      case 'hours': {
+        const inst = calendar?.date === modal.date ? calendar.instructors.find((i) => i.id === modal.instructorId) : null;
+        return inst ? <AvailabilityModal key={`${inst.id}-${modal.date}`} instructor={inst} date={modal.date} board={board} onClose={closeModal} onDone={done} /> : null;
+      }
     }
   };
 
@@ -455,6 +484,11 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
         }}
       >
         <div className="modal" ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="mTitle">
+          {modal && (
+            <button className="m-x" onClick={closeModal} aria-label="Close">
+              <Icon name="x" />
+            </button>
+          )}
           {renderModal()}
         </div>
       </div>
@@ -513,24 +547,6 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
           </div>
         )}
 
-        {calDate && (
-          <DayCalendar
-            data={calendar}
-            date={calDate}
-            loading={calLoading}
-            onPickDate={setCalDate}
-            onShift={(d) => {
-              const next = addDays(calDate, d);
-              setCalDate(next);
-              setStripFrom(addDays(next, -3));
-            }}
-            onToday={() => {
-              setCalDate(board.today);
-              setStripFrom(addDays(board.today, -3));
-            }}
-            onOpen={(it) => openModal({ kind: 'lesson', lessonId: it.lesson.id })}
-          />
-        )}
 
         <div className="tabs" role="tablist" aria-label="Choose a list">
           {(['prospective', 'active'] as Tab[]).map((t) => (
@@ -577,14 +593,38 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
           </div>
           <div className="strip">
             <p className="strip-note">
-              <b>{isP ? 'Last 7 days.' : 'Next 7 days.'}</b>{' '}
+              <b>
+                {atDefault ? (isP ? 'Last 7 days.' : 'Next 7 days.') : `${shortDate(strip[0])} to ${shortDate(strip[6])}.`}
+              </b>{' '}
               {isP ? 'The number under each date is how many people got in touch.' : 'The number under each date is how many lessons you have.'}
+              {!atDefault && (
+                <button className="link back-link" onClick={resetWindow}>
+                  {isP ? 'Back to the last 7 days' : 'Back to this week'}
+                </button>
+              )}
             </p>
+            <div className="dates-row">
+              <button className="strip-arrow" onClick={() => moveWindow(-7)} aria-label="Show the 7 days before">
+                <Icon name="chevl" />
+              </button>
             <div className="dates" role="tablist" aria-label="Pick a day">
               {strip.map((d, i) => {
                 const c = countFor(d);
                 const sel = d === selDay;
-                const word = isP ? (c === 0 ? 'no enquiries' : c === 1 ? '1 enquiry' : `${c} enquiries`) : c === 0 ? 'no lessons' : c === 1 ? '1 lesson' : `${c} lessons`;
+                const word =
+                  c === null
+                    ? 'loading'
+                    : isP
+                      ? c === 0
+                        ? 'no enquiries'
+                        : c === 1
+                          ? '1 enquiry'
+                          : `${c} enquiries`
+                      : c === 0
+                        ? 'no lessons'
+                        : c === 1
+                          ? '1 lesson'
+                          : `${c} lessons`;
                 return (
                   <button
                     key={d}
@@ -605,12 +645,16 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
                       (e.currentTarget.parentElement?.children[nextIdx] as HTMLElement | undefined)?.focus();
                     }}
                   >
-                    <span className="dw">{d === board.today ? 'Today' : weekday3(d)}</span>
+                    <span className={`dw${d === board.today ? ' is-today' : ''}`}>{d === board.today ? 'Today' : weekday3(d)}</span>
                     <span className="dn">{dayNum(d)}</span>
-                    <span className={`dc${c === 0 ? ' zero' : ''}`}>{c}</span>
+                    <span className={`dc${c === 0 ? ' zero' : ''}${c === null ? ' wait' : ''}`}>{c ?? '·'}</span>
                   </button>
                 );
               })}
+            </div>
+              <button className="strip-arrow" onClick={() => moveWindow(7)} disabled={!canNext} aria-label="Show the next 7 days">
+                <Icon name="chev" />
+              </button>
             </div>
           </div>
 
@@ -633,7 +677,7 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
                     : `${n} lessons booked, earliest first`}
             </span>
           </div>
-          {n > 0 && (
+          {n > 0 && windowCounts && (
             <div className="cols">
               <span />
               <span>Name</span>
@@ -645,7 +689,14 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
             </div>
           )}
           <div className="list">
-            {n === 0 && (
+            {!windowCounts && (
+              <div className="loading" aria-label="Loading these days">
+                <span />
+                <span />
+                <span />
+              </div>
+            )}
+            {n === 0 && windowCounts && (
               <div className="empty enter">
                 <Icon name="cal" />
                 <b>{isP ? 'Nobody contacted you on this day.' : 'No lessons are booked on this day.'}</b>
@@ -653,12 +704,33 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
               </div>
             )}
             {isP &&
+              windowCounts &&
               prospectsOn.map((l, i) => (
                 <ProspectRow key={l.id} learner={l} i={i} onOpen={() => openPanel(l.id, null)} />
               ))}
-            {!isP && activeOn.map((it, i) => <ActiveRow key={it.lesson.id} item={it} i={i} tz={tz} onOpen={() => openPanel(it.learner.id, it.lesson.id)} />)}
+            {!isP && windowCounts && activeOn.map((it, i) => <ActiveRow key={it.lesson.id} item={it} i={i} tz={tz} onOpen={() => openPanel(it.learner.id, it.lesson.id)} />)}
           </div>
         </main>
+
+        {calDate && (
+          <DayCalendar
+            data={calendar}
+            date={calDate}
+            loading={calLoading}
+            onPickDate={setCalDate}
+            onShift={(d) => {
+              const next = addDays(calDate, d);
+              setCalDate(next);
+              setStripFrom(addDays(next, -3));
+            }}
+            onToday={() => {
+              setCalDate(board.today);
+              setStripFrom(addDays(board.today, -3));
+            }}
+            onOpen={(it) => openModal({ kind: 'lesson', lessonId: it.lesson.id })}
+            onEditHours={(instructorId) => openModal({ kind: 'hours', instructorId, date: calDate })}
+          />
+        )}
 
         <p className="foot-note">
           Live data. Bookings, cancellations and reminders are saved and the learner is told on WhatsApp

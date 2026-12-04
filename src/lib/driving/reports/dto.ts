@@ -101,6 +101,9 @@ export interface BoardDTO {
   agent_enabled: boolean;
   default_lesson_minutes: number;
   instructors: InstructorDTO[];
+  /** First day of the 7-day window shown in each tab (the arrows move these). */
+  prospect_from: string;
+  active_from: string;
   prospects: LearnerDTO[];
   prospect_days: DayCount[];
   active: ActiveItemDTO[];
@@ -114,15 +117,34 @@ export interface DayPlanDTO {
   end: string | null;
   breaks: BreakPeriod[];
   reason: string | null;
+  /** The instructor changed this day (otherwise it is their normal week). */
+  custom: boolean;
 }
+
+/** How a day looks across all instructors, for the diary's date strip. */
+export type DayMark = 'normal' | 'changed' | 'off';
 
 export interface CalendarDTO {
   date: string;
   today: string;
   timezone: string;
-  days: DayCount[];
-  instructors: Array<InstructorDTO & { plan: DayPlanDTO }>;
+  days: Array<DayCount & { mark: DayMark }>;
+  instructors: Array<
+    InstructorDTO & {
+      plan: DayPlanDTO;
+      /** Their usual hours on this weekday (null = normally not working). */
+      normal: { start: string; end: string } | null;
+    }
+  >;
   items: ActiveItemDTO[];
+}
+
+export interface AvailabilityConflictDTO {
+  lesson_id: string;
+  learner_name: string;
+  starts_at: string;
+  ends_at: string;
+  problem: string;
 }
 
 export interface SuggestOptionDTO {
