@@ -276,6 +276,20 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
     }
   };
 
+  const toggleFinished = async (lesson: LessonBrief, learnerName: string, classNo: number) => {
+    const next = lesson.status !== 'completed';
+    setBusy('finish');
+    try {
+      await reportsApi.setFinished(lesson.id, next);
+      toast(next ? `${ordinal(classNo)} class marked as finished for ${learnerName}.` : `${ordinal(classNo)} class for ${learnerName} marked as not finished.`);
+      refreshAll();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not update the class.', true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const remindNow = async (item: ActiveItemDTO) => {
     setBusy('remind');
     try {
@@ -307,15 +321,20 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
     if (a === 'reschedule') return openModal({ kind: 'manual', mode: 'reschedule', learnerId: learner.id, lessonId: lesson.id });
     if (a === 'cancel') return openModal({ kind: 'cancel', lessonId: lesson.id });
     if (a === 'reminders') return openModal({ kind: 'reminders', lessonId: lesson.id });
+    if (a === 'finished') {
+      const it = board?.active.find((x) => x.lesson.id === lesson.id);
+      return void toggleFinished(lesson, learner.name, it?.lesson.class_no ?? 1);
+    }
   };
 
   const onLessonAction = (item: ActiveItemDTO, a: LessonAction) => {
     if (a === 'learner') {
       setModal(null);
-      openPanel(item.learner.id, Date.parse(item.lesson.ends_at) > Date.now() ? item.lesson.id : null);
+      openPanel(item.learner.id, board?.active.some((x) => x.lesson.id === item.lesson.id) ? item.lesson.id : null);
       return;
     }
     if (a === 'remind') return void remindNow(item);
+    if (a === 'finished') return void toggleFinished(item.lesson, item.learner.name, item.lesson.class_no);
     if (a === 'cancel') return openModal({ kind: 'cancel', lessonId: item.lesson.id });
     if (a === 'reschedule') return openModal({ kind: 'manual', mode: 'reschedule', learnerId: item.learner.id, lessonId: item.lesson.id });
     if (a === 'reminders') return openModal({ kind: 'reminders', lessonId: item.lesson.id });
@@ -411,6 +430,7 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
       return a.name.localeCompare(b.name);
     });
   const activeOn = board.active.filter((a) => localDate(a.lesson.starts_at, tz) === selDay);
+  const finishedOn = activeOn.filter((a) => a.lesson.status === 'completed').length;
   const n = isP ? prospectsOn.length : activeOn.length;
   const notReviewed = board.prospects.filter((p) => !p.reviewed_at).length;
 
@@ -453,7 +473,14 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
         return modalItem ? <CancelModal item={modalItem} board={board} onClose={closeModal} onDone={done} /> : null;
       case 'lesson':
         return modalItem ? (
-          <LessonDetails item={modalItem} board={board} busy={busy === 'remind'} onClose={closeModal} onAction={(a) => onLessonAction(modalItem, a)} />
+          <LessonDetails
+            item={modalItem}
+            board={board}
+            busy={busy === 'remind'}
+            finishBusy={busy === 'finish'}
+            onClose={closeModal}
+            onAction={(a) => onLessonAction(modalItem, a)}
+          />
         ) : null;
       case 'hours': {
         const inst = calendar?.date === modal.date ? calendar.instructors.find((i) => i.id === modal.instructorId) : null;
@@ -472,6 +499,7 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
           item={panelItem}
           open={!!panel && !!panelLearner}
           reviewBusy={busy === 'review'}
+          finishBusy={busy === 'finish'}
           onClose={closePanel}
           onAction={onPanelAction}
           onOpenLesson={(l) => openModal({ kind: 'lesson', lessonId: l.id })}
@@ -672,9 +700,9 @@ export function ReportsDesk({ fontClassName }: { fontClassName?: string }) {
                     : `${n} people got in touch, most urgent first`
                 : n === 0
                   ? 'No lessons booked on this day'
-                  : n === 1
-                    ? '1 lesson booked'
-                    : `${n} lessons booked, earliest first`}
+                  : `${n === 1 ? '1 lesson' : `${n} lessons`}${
+                      finishedOn > 0 ? `, ${finishedOn === n ? (n === 1 ? 'finished' : 'all finished') : `${finishedOn} finished`}` : ''
+                    }${n > 1 ? ', earliest first' : ''}`}
             </span>
           </div>
           {n > 0 && windowCounts && (
@@ -801,19 +829,33 @@ function ActiveRow({ item, i, tz, onOpen }: { item: ActiveItemDTO; i: number; tz
   const sent = item.reminders.filter((r) => r.status === 'sent' || r.status === 'delivered');
   const pending = item.reminders.filter((r) => r.status === 'pending');
   const failed = item.reminders.filter((r) => r.status === 'failed');
+  const finished = lesson.status === 'completed';
+  const noShow = lesson.status === 'no_show';
   const label = `${learner.name}, ${ordinal(lesson.class_no)} class, ${shortDate(localDate(lesson.starts_at, tz))} at ${timeStr(lesson.starts_at, tz)}. ${
-    sent.length ? 'Reminder sent.' : pending.length ? 'Reminder set.' : 'No reminder.'
+    finished ? 'Class finished.' : noShow ? 'Marked as a no-show.' : sent.length ? 'Reminder sent.' : pending.length ? 'Reminder set.' : 'No reminder.'
   } ${item.next_booked ? 'Next lesson booked.' : 'No next lesson.'} Open summary.`;
   return (
-    <button className="row enter" style={{ ['--i' as string]: i }} onClick={onOpen} aria-label={label}>
+    <button
+      className={`row enter${finished ? ' finished' : ''}${noShow ? ' noshow' : ''}`}
+      style={{ ['--i' as string]: i }}
+      onClick={onOpen}
+      aria-label={label}
+    >
       <span className="avatar" aria-hidden="true">
-        {initials(learner.name)}
+        {finished ? <Icon name="check" /> : initials(learner.name)}
       </span>
       <span className="who">
         <strong>{learner.name}</strong>
         <small>
           <span>{learner.postcode ?? 'Area not given'}</span>
-          {sent.length > 0 ? (
+          {finished ? (
+            <span className="tag done">
+              <Icon name="check" />
+              Class finished
+            </span>
+          ) : noShow ? (
+            <span className="tag warn">No-show</span>
+          ) : sent.length > 0 ? (
             <span className="tag ok">
               <Icon name="bell" />
               Reminder sent
@@ -826,7 +868,7 @@ function ActiveRow({ item, i, tz, onOpen }: { item: ActiveItemDTO; i: number; tz
           ) : (
             <span className="tag mute">No reminder</span>
           )}
-          {failed.length > 0 && (
+          {failed.length > 0 && !finished && (
             <span className="tag bad">
               <Icon name="warn" />
               Reminder failed

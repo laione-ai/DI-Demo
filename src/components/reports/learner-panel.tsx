@@ -20,7 +20,8 @@ export type PanelAction =
   | 'next'
   | 'reschedule'
   | 'cancel'
-  | 'reminders';
+  | 'reminders'
+  | 'finished';
 
 const LICENCE: Record<string, { text: string; sub: string; cls: string }> = {
   provisional: { text: 'Yes, provisional', sub: 'Ready for road lessons', cls: 'ok' },
@@ -82,6 +83,7 @@ export function LearnerPanel({
   item,
   open,
   reviewBusy,
+  finishBusy,
   onClose,
   onAction,
   onOpenLesson,
@@ -92,6 +94,7 @@ export function LearnerPanel({
   item: ActiveItemDTO | null;
   open: boolean;
   reviewBusy: boolean;
+  finishBusy: boolean;
   onClose: () => void;
   onAction: (a: PanelAction, lesson?: LessonBrief) => void;
   onOpenLesson: (lesson: LessonBrief) => void;
@@ -167,6 +170,13 @@ export function LearnerPanel({
         </div>
         <div className="p-pills">
           {isActive && item ? <span className="pill pill-stage">{ordinal(item.lesson.class_no)} class</span> : <StagePill learner={learner} />}
+          {isActive && item?.lesson.status === 'completed' && (
+            <span className="pill pill-done">
+              <Icon name="check" />
+              Finished
+            </span>
+          )}
+          {isActive && item?.lesson.status === 'no_show' && <span className="pill pill-noshow">No-show</span>}
           <PriorityPill p={learner.priority} />
           {reviewed && (
             <span className="pill pill-ok">
@@ -391,6 +401,29 @@ export function LearnerPanel({
             </>
           )}
         </div>
+        {isActive && item && (
+          <div className="review-row">
+            <button
+              className="btn btn-review btn-finish"
+              aria-pressed={item.lesson.status === 'completed'}
+              onClick={() => onAction('finished', item.lesson)}
+              disabled={finishBusy || (item.lesson.status !== 'completed' && Date.parse(item.lesson.starts_at) > now)}
+              title={item.lesson.status === 'completed' ? 'Click to mark as not finished' : 'Mark this class as finished'}
+            >
+              <Icon name="check" />
+              {item.lesson.status === 'completed' ? 'Class finished' : 'Mark class finished'}
+            </button>
+            <small>
+              {item.lesson.status === 'completed'
+                ? `${ordinal(item.lesson.class_no)} class marked as finished. Click again to undo.`
+                : Date.parse(item.lesson.starts_at) > now
+                  ? `You can tick this off once the class starts (${timeStr(item.lesson.starts_at, tz)}).`
+                  : item.lesson.status === 'no_show'
+                    ? 'Marked as a no-show. Tick it if the class did happen.'
+                    : 'Tick when the class is done, so you can see at a glance what has happened.'}
+            </small>
+          </div>
+        )}
         {!isActive && (
           <div className="review-row">
             <button

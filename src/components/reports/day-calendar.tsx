@@ -79,6 +79,7 @@ export function DayCalendar({
   for (let m = startMin; m <= endMin; m += 60) hours.push(m);
 
   const count = items.filter((i) => !['completed', 'no_show'].includes(i.lesson.status)).length;
+  const finishedCount = items.filter((i) => i.lesson.status === 'completed').length;
 
   return (
     <section className="cal" aria-labelledby="calTitle">
@@ -138,7 +139,16 @@ export function DayCalendar({
           {data ? ` (${relDay(date, data.today)})` : ''}
         </h3>
         <span>
-          {loading && !data ? 'Loading…' : count === 0 ? 'No bookings on this day' : count === 1 ? '1 booking. Click it for details.' : `${count} bookings. Click one for details.`}
+          {loading && !data
+            ? 'Loading…'
+            : count === 0 && finishedCount === 0
+              ? 'No bookings on this day'
+              : [
+                  count === 1 ? '1 booking' : count > 1 ? `${count} bookings` : null,
+                  finishedCount === 1 ? '1 class finished' : finishedCount > 1 ? `${finishedCount} classes finished` : null,
+                ]
+                  .filter(Boolean)
+                  .join(', ') + '. Click one for details.'}
         </span>
       </div>
 
@@ -212,6 +222,7 @@ export function DayCalendar({
                         const s = localHHMM(it.lesson.starts_at, tz);
                         const mins = Math.max(20, Math.round((Date.parse(it.lesson.ends_at) - Date.parse(it.lesson.starts_at)) / 60000));
                         const done = ['completed', 'no_show'].includes(it.lesson.status);
+                        const finished = it.lesson.status === 'completed';
                         const flagged = it.lesson.status === 'reschedule_requested';
                         return (
                           <button
@@ -219,9 +230,14 @@ export function DayCalendar({
                             className={`cal-ev p-${it.learner.priority.toLowerCase()}${done ? ' done' : ''}${flagged ? ' flag' : ''}`}
                             style={{ top: y(s), height: mins * PX_PER_MIN - 2 }}
                             onClick={() => onOpen(it)}
-                            aria-label={`${it.learner.name}, ${timeStr(it.lesson.starts_at, tz)} to ${timeStr(it.lesson.ends_at, tz)}, ${ordinal(it.lesson.class_no)} class, ${it.learner.priority} priority. Open details.`}
+                            aria-label={`${it.learner.name}, ${timeStr(it.lesson.starts_at, tz)} to ${timeStr(it.lesson.ends_at, tz)}, ${ordinal(it.lesson.class_no)} class, ${it.learner.priority} priority${finished ? ', class finished' : it.lesson.status === 'no_show' ? ', no-show' : ''}. Open details.`}
                           >
-                            <b>{it.learner.name}</b>
+                            <b>
+                              {finished && <Icon name="check" />}
+                              {it.learner.name}
+                              {finished && <em className="ev-done"> Finished</em>}
+                              {it.lesson.status === 'no_show' && <em className="ev-done"> No-show</em>}
+                            </b>
                             <span>
                               {timeStr(it.lesson.starts_at, tz)}–{timeStr(it.lesson.ends_at, tz)}
                             </span>

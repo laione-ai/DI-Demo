@@ -67,6 +67,7 @@ export function toLessonBrief(l: Row): LessonBrief {
     instructor_name: (instructor?.full_name as string) ?? 'Instructor',
     notes: str(l.notes),
     booked_via: str(l.booked_via),
+    completed_at: str(l.completed_at),
   };
 }
 
@@ -517,15 +518,15 @@ export async function loadBoard(
   }
   prospects.sort((a, b) => Date.parse(b.contacted_at) - Date.parse(a.contacted_at));
 
-  // Active: lessons in a 7-day window (default: today and the next 6 days).
-  // Looking back, lessons that already happened are shown too.
+  // Active: lessons in a 7-day window (default: today and the next 6 days),
+  // including ones already finished (shown with a "Class finished" mark).
   const activeFrom = clampDate(windows.activeFrom ?? today, earliest, addDays(today, MAX_LOOKBACK_DAYS));
   const activeTo = addDays(activeFrom, ACTIVE_DAYS);
   const { data: lessonRows, error: aErr } = await db
     .from('lessons')
     .select(LESSON_SELECT)
     .eq('account_id', accountId)
-    .in('status', activeFrom < today ? [...ACTIVE_STATUSES, 'completed', 'no_show'] : [...ACTIVE_STATUSES])
+    .in('status', [...ACTIVE_STATUSES, 'completed', 'no_show']) // finished classes stay in the list, marked
     .gte('starts_at', new Date(localToMs(activeFrom, '00:00', tz)).toISOString())
     .lt('starts_at', new Date(localToMs(activeTo, '00:00', tz)).toISOString())
     .order('starts_at', { ascending: true })

@@ -25,6 +25,8 @@ export interface LessonBrief {
   instructor_name: string;
   notes: string | null;
   booked_via: string | null;
+  /** When the class was marked finished (status 'completed'). */
+  completed_at: string | null;
 }
 
 export interface ReminderDTO {

@@ -348,6 +348,20 @@ html[data-mode="light"] .ld {
 @keyframes ld-toast-in { from { opacity: 0; transform: translateY(-12px); } }
 @keyframes ld-shimmer { to { background-position: -200% 0; } }
 
+/* ---- class finished ---- */
+.ld .row.finished { border-left: 6px solid var(--low); padding-left: 12px; background: color-mix(in srgb, var(--low-soft) 35%, var(--surface)); }
+.ld .row.finished .avatar { background: var(--low); color: var(--on-accent); }
+.ld .row.finished .avatar svg { width: 22px; height: 22px; }
+.ld .row.noshow { border-left: 6px solid var(--med); padding-left: 12px; }
+.ld .tag.done { color: var(--low-ink); font-weight: 800; }
+.ld .pill-done { background: var(--low); color: var(--on-accent); display: inline-flex; align-items: center; gap: 5px; }
+.ld .pill-done svg { width: 15px; height: 15px; }
+.ld .pill-noshow { background: var(--med-soft); color: var(--med-ink); }
+.ld .m-foot-left { margin-right: auto; }
+.ld .cal-ev.done { opacity: .8; }
+.ld .cal-ev b svg { width: 13px; height: 13px; vertical-align: -1px; margin-right: 3px; }
+.ld .ev-done { font-style: normal; font-weight: 700; color: var(--low-ink); }
+
 /* ---- 7-day strip arrows ---- */
 .ld .dates-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; gap: 8px; align-items: stretch; }
 .ld .strip-arrow { display: grid; place-items: center; min-height: 44px; padding: 0; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); cursor: pointer; transition: border-color .2s, transform .15s; }

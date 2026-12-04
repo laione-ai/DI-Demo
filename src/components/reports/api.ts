@@ -88,6 +88,8 @@ export const reportsApi = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  setFinished: (lessonId: string, finished: boolean) =>
+    post<{ status: string; completed_at: string | null }>(`${BASE}/lessons/${lessonId}/finished`, { finished }),
   setBookingSystem: (bookingSystem: BookingSystem) =>
     call<{ booking_system: BookingSystem }>(`${BASE}/settings`, { method: 'PUT', body: JSON.stringify({ booking_system: bookingSystem }) }),
 };

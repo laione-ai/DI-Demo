@@ -908,7 +908,7 @@ export function CancelModal({
 // Booking details (from the diary)
 // -------------------------------------------------------
 
-export type LessonAction = 'cancel' | 'reschedule' | 'remind' | 'reminders' | 'next' | 'learner';
+export type LessonAction = 'cancel' | 'reschedule' | 'remind' | 'reminders' | 'next' | 'learner' | 'finished';
 
 export function LessonDetails({
   item,
@@ -916,24 +916,31 @@ export function LessonDetails({
   onAction,
   onClose,
   busy,
+  finishBusy = false,
 }: {
   item: ActiveItemDTO;
   board: BoardDTO;
   onAction: (a: LessonAction) => void;
   onClose: () => void;
   busy: boolean;
+  finishBusy?: boolean;
 }) {
   const tz = board.timezone;
   const now = useNow();
   const { lesson, learner } = item;
   const upcoming = Date.parse(lesson.ends_at) > now && !['completed', 'no_show', 'cancelled', 'rescheduled'].includes(lesson.status);
+  const finished = lesson.status === 'completed';
+  // Can be ticked off once it has started (a no-show can be corrected)
+  const canFinish =
+    finished ||
+    (Date.parse(lesson.starts_at) <= now && ['scheduled', 'reminder_sent', 'confirmed', 'reschedule_requested', 'no_show'].includes(lesson.status));
   const statusText: Record<string, string> = {
     scheduled: 'Booked',
     confirmed: 'Confirmed',
     reminder_sent: 'Reminder sent, waiting for reply',
     pending_approval: 'Waiting for approval',
     reschedule_requested: 'Learner asked to reschedule',
-    completed: 'Completed',
+    completed: 'Class finished',
     no_show: 'No-show',
   };
   return (
@@ -953,7 +960,14 @@ export function LessonDetails({
           <i />
           {learner.priority} priority
         </span>
-        <span className={`pill ${lesson.status === 'reschedule_requested' ? 'pill-flag' : 'pill-ok'}`}>{statusText[lesson.status] ?? lesson.status}</span>
+        <span
+          className={`pill ${
+            finished ? 'pill-done' : lesson.status === 'reschedule_requested' ? 'pill-flag' : lesson.status === 'no_show' ? 'pill-noshow' : 'pill-ok'
+          }`}
+        >
+          {finished && <Icon name="check" />}
+          {statusText[lesson.status] ?? lesson.status}
+        </span>
       </div>
       <dl className="answers detail">
         <div>
@@ -978,6 +992,18 @@ export function LessonDetails({
       <h3 className="sec">Reminders</h3>
       <ReminderList reminders={item.reminders} tz={tz} />
       <div className="m-foot">
+        {canFinish && (
+          <button
+            className="btn btn-review btn-finish m-foot-left"
+            aria-pressed={finished}
+            onClick={() => onAction('finished')}
+            disabled={finishBusy}
+            title={finished ? 'Click to mark as not finished' : 'Mark this class as finished'}
+          >
+            <Icon name="check" />
+            {finished ? 'Class finished' : 'Mark class finished'}
+          </button>
+        )}
         <button className="btn btn-ghost" onClick={() => onAction('learner')}>
           <Icon name="user" />
           Learner summary

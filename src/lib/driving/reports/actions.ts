@@ -17,6 +17,7 @@ import { loadSchoolConfig, formatInSchoolTimezone } from '../config';
 import { createWhatsAppService, sendLessonReminder } from '../whatsapp-service';
 import { formatCalendarLinksForWhatsApp } from '../calendar';
 import { countCompletedLessons, transitionLesson } from '../lesson-service';
+import { cancelRemindersForLesson } from '../reminder-service';
 import { REQUIRED_LESSONS_FOR_TEST } from '../agent/guards';
 import {
   addDays,
@@ -772,4 +773,109 @@ export async function setAvailability(
   }
 
   return { days: dates.length, from, to, conflicts };
+}
+
+// -------------------------------------------------------
+// Class finished: the instructor ticks off a lesson that has happened.
+// Same effect as the automatic end-of-lesson job (status 'completed', the
+// learner's lessons_completed goes up for real lessons, pending reminders
+// stop), so class numbers and the 5-lessons-before-a-test rule stay right.
+// Clicking again undoes it.
+// -------------------------------------------------------
+
+/** Statuses a lesson can be ticked off from (a no-show can be corrected). */
+const FINISHABLE = ['scheduled', 'reminder_sent', 'confirmed', 'reschedule_requested', 'no_show'];
+
+export async function setLessonFinished(
+  db: SupabaseClient,
+  accountId: string,
+  actorUserId: string,
+  lessonId: string,
+  finished: boolean,
+  now = new Date(),
+): Promise<{ status: string; completed_at: string | null }> {
+  const { data: lesson, error } = await db
+    .from('lessons')
+    .select('id, learner_id, status, starts_at, lesson_type')
+    .eq('id', lessonId)
+    .eq('account_id', accountId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!lesson) throw new ReportsError('Lesson not found.', 404, 'not_found');
+
+  const countsAsLesson = lesson.lesson_type !== 'mock_test';
+  const bumpCompleted = async (by: 1 | -1) => {
+    if (!countsAsLesson) return;
+    const { data: learner } = await db
+      .from('learners')
+      .select('lessons_completed')
+      .eq('id', lesson.learner_id)
+      .eq('account_id', accountId)
+      .maybeSingle();
+    await db
+      .from('learners')
+      .update({ lessons_completed: Math.max(0, ((learner?.lessons_completed as number) ?? 0) + by) })
+      .eq('id', lesson.learner_id)
+      .eq('account_id', accountId);
+  };
+
+  if (finished) {
+    if (lesson.status === 'completed') return { status: 'completed', completed_at: null };
+    if (!FINISHABLE.includes(lesson.status as string)) {
+      throw new ReportsError('This lesson was cancelled or moved, so it can\'t be marked as finished.', 409, 'not_finishable');
+    }
+    if (Date.parse(lesson.starts_at as string) > now.getTime()) {
+      throw new ReportsError('You can mark a class as finished once it has started.', 409, 'too_early');
+    }
+    const completedAt = now.toISOString();
+    const { error: upErr } = await db
+      .from('lessons')
+      .update({ status: 'completed', completed_at: completedAt, updated_at: completedAt })
+      .eq('id', lessonId)
+      .eq('account_id', accountId);
+    if (upErr) throw upErr;
+    await cancelRemindersForLesson(db, lessonId);
+    await bumpCompleted(1);
+    await db.from('lesson_audit').insert({
+      lesson_id: lessonId,
+      account_id: accountId,
+      action: 'completed_by_instructor',
+      old_status: lesson.status,
+      new_status: 'completed',
+      actor: actorUserId,
+      details: { via: 'reports' },
+    });
+    return { status: 'completed', completed_at: completedAt };
+  }
+
+  // Undo: back to whatever it was before it was ticked off
+  if (lesson.status !== 'completed') return { status: lesson.status as string, completed_at: null };
+  const { data: lastTick } = await db
+    .from('lesson_audit')
+    .select('old_status, created_at')
+    .eq('lesson_id', lessonId)
+    .eq('action', 'completed_by_instructor')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const previous = (lastTick?.old_status as string | undefined) && FINISHABLE.includes(lastTick!.old_status as string)
+    ? (lastTick!.old_status as string)
+    : 'confirmed';
+  const { error: undoErr } = await db
+    .from('lessons')
+    .update({ status: previous, completed_at: null, updated_at: now.toISOString() })
+    .eq('id', lessonId)
+    .eq('account_id', accountId);
+  if (undoErr) throw undoErr;
+  await bumpCompleted(-1);
+  await db.from('lesson_audit').insert({
+    lesson_id: lessonId,
+    account_id: accountId,
+    action: 'completion_undone',
+    old_status: 'completed',
+    new_status: previous,
+    actor: actorUserId,
+    details: { via: 'reports' },
+  });
+  return { status: previous, completed_at: null };
 }

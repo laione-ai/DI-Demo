@@ -10,6 +10,7 @@ import {
   sendLearnerMessage,
   explainSendError,
   setAvailability,
+  setLessonFinished,
   ReportsError,
 } from '../actions';
 import { loadBoard, loadCalendar } from '../data';
@@ -286,5 +287,69 @@ describe('loadBoard windows (the arrows on the 7-day strip)', () => {
     const earlier = await loadBoard(db, ACC, new Date(), { prospectFrom: addDays(today, -13) });
     expect(earlier.prospect_from).toBe(addDays(today, -13));
     expect(earlier.prospects.map((p) => p.id)).not.toContain('amy'); // amy got in touch today
+  });
+});
+
+describe('setLessonFinished (Class finished)', () => {
+  const started = () => {
+    const db = setup();
+    const now = Date.now();
+    db.tables.lessons.push({
+      id: 'Lnow', account_id: ACC, learner_id: 'rory', instructor_id: 'kev',
+      starts_at: new Date(now - 30 * 60000).toISOString(), ends_at: new Date(now + 30 * 60000).toISOString(),
+      duration_minutes: 60, status: 'confirmed', lesson_type: 'standard',
+    });
+    db.tables.lesson_reminders.push({ id: 'R1', lesson_id: 'Lnow', status: 'pending', reminder_key: 'two_hours', scheduled_at: new Date(now + 3600000).toISOString() });
+    return db;
+  };
+
+  it('ticks off a class that has started; it stays in the Active list with the same class number', async () => {
+    const db = started();
+    const before = (await loadBoard(db, ACC)).active.find((a) => a.lesson.id === 'Lnow')!;
+    expect(before.lesson.status).toBe('confirmed');
+
+    const res = await setLessonFinished(db, ACC, 'user_1', 'Lnow', true);
+    expect(res.status).toBe('completed');
+    const row = db.tables.lessons.find((l) => l.id === 'Lnow')!;
+    expect(row.status).toBe('completed');
+    expect(row.completed_at).toBeTruthy();
+    expect(db.tables.learners.find((l) => l.id === 'rory')!.lessons_completed).toBe(4); // 3 + this one
+    expect(db.tables.lesson_reminders.find((r) => r.id === 'R1')!.status).toBe('cancelled');
+    expect(db.tables.lesson_audit.some((a) => a.lesson_id === 'Lnow' && a.action === 'completed_by_instructor' && a.old_status === 'confirmed')).toBe(true);
+
+    const after = (await loadBoard(db, ACC)).active.find((a) => a.lesson.id === 'Lnow')!;
+    expect(after.lesson.status).toBe('completed');
+    expect(after.lesson.completed_at).toBeTruthy();
+    expect(after.lesson.class_no).toBe(before.lesson.class_no);
+  });
+
+  it('clicking again undoes it, back to how it was', async () => {
+    const db = started();
+    await setLessonFinished(db, ACC, 'user_1', 'Lnow', true);
+    const res = await setLessonFinished(db, ACC, 'user_1', 'Lnow', false);
+    expect(res.status).toBe('confirmed');
+    expect(db.tables.lessons.find((l) => l.id === 'Lnow')!.completed_at).toBeNull();
+    expect(db.tables.learners.find((l) => l.id === 'rory')!.lessons_completed).toBe(3);
+    expect(db.tables.lesson_audit.some((a) => a.lesson_id === 'Lnow' && a.action === 'completion_undone')).toBe(true);
+  });
+
+  it('can correct a no-show; mock tests do not count as lessons', async () => {
+    const db = started();
+    db.tables.lessons.find((l) => l.id === 'Lnow')!.status = 'no_show';
+    db.tables.lessons.find((l) => l.id === 'Lnow')!.lesson_type = 'mock_test';
+    await setLessonFinished(db, ACC, 'user_1', 'Lnow', true);
+    expect(db.tables.lessons.find((l) => l.id === 'Lnow')!.status).toBe('completed');
+    expect(db.tables.learners.find((l) => l.id === 'rory')!.lessons_completed).toBe(3);
+    await setLessonFinished(db, ACC, 'user_1', 'Lnow', false);
+    expect(db.tables.lessons.find((l) => l.id === 'Lnow')!.status).toBe('no_show'); // back to what it was
+  });
+
+  it('refuses a class that has not started, or one that was cancelled', async () => {
+    const db = setup();
+    await expect(setLessonFinished(db, ACC, 'user_1', 'L1', true)).rejects.toMatchObject({ status: 409, code: 'too_early' });
+    db.tables.lessons.find((l) => l.id === 'L1')!.status = 'cancelled';
+    db.tables.lessons.find((l) => l.id === 'L1')!.starts_at = new Date(Date.now() - 3600000).toISOString();
+    await expect(setLessonFinished(db, ACC, 'user_1', 'L1', true)).rejects.toMatchObject({ code: 'not_finishable' });
+    await expect(setLessonFinished(db, ACC, 'user_1', 'nope', true)).rejects.toMatchObject({ status: 404 });
   });
 });
