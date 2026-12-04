@@ -110,6 +110,7 @@ export function LearnerPanel({
     ['Age', answer(learner.age)],
     ['Where they live', answer(learner.postcode)],
     ['Licence', answer(lic?.text)],
+    ['Manual or automatic', answer(learner.transmission ? (learner.transmission === 'automatic' ? 'Automatic' : 'Manual') : null)],
     ['Driving experience so far', answer(learner.experience)],
     ['Goal', answer(learner.goal)],
     [
@@ -130,10 +131,6 @@ export function LearnerPanel({
       answer([...learner.preferred_days, ...learner.preferred_times].join(', ') || null),
     ],
   ];
-  // Not asked any more; shown only when the learner mentioned it
-  if (learner.transmission) {
-    answers.push(['Manual or automatic', answer(learner.transmission === 'automatic' ? 'Automatic' : 'Manual')]);
-  }
 
   return (
     <aside className={`panel${open ? ' open' : ''}`} role="dialog" aria-modal="true" aria-labelledby="panelTitle" aria-hidden={!open}>
@@ -258,8 +255,8 @@ export function LearnerPanel({
           <SumRow
             ic="car"
             label="Car type"
-            value={learner.transmission ? (learner.transmission === 'automatic' ? 'Automatic' : 'Manual') : 'Not mentioned'}
-            sub={learner.transmission ? `Wants lessons in ${learner.transmission === 'automatic' ? 'an automatic' : 'a manual'} car` : 'Check before the first lesson'}
+            value={learner.transmission ? (learner.transmission === 'automatic' ? 'Automatic' : 'Manual') : 'Not asked yet'}
+            sub={learner.transmission ? `Wants lessons in ${learner.transmission === 'automatic' ? 'an automatic' : 'a manual'} car` : null}
             cls={learner.transmission ? undefined : 'na'}
           />
         </dl>

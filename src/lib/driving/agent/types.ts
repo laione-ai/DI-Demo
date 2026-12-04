@@ -84,6 +84,8 @@ export interface AgentTurnResult {
   consumed: boolean;
   /** The reply text sent to the learner (if any). */
   reply?: string;
+  /** The same reply split into WhatsApp bubbles, sent one after another. */
+  replyParts?: string[];
   /** Whether the conversation was handed off to a human. */
   handedOff?: boolean;
 }

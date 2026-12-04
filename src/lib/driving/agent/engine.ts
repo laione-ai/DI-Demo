@@ -23,7 +23,7 @@ import { generateWithTools } from './providers';
 import { getDrivingTools, executeTool, type ToolExecutionContext } from './tools';
 import { buildDrivingAgentPrompt } from './prompt';
 import { getIntakeProgress, isPlaceholderName, type IntakeAskCounts } from './intake-flow';
-import { humanizeReply } from './style';
+import { humanizeReply, isRepeat, splitIntoBubbles } from './style';
 import { rememberAvailability } from './availability-memory';
 import { mentionsDrivingTest } from './guards';
 import {
@@ -46,10 +46,25 @@ const MAX_ROUNDS = 10;
 const MAX_CONSECUTIVE_FAILURES = 3;
 
 const SOFT_RETRY_TEXT =
-  "Sorry, I had a little hiccup on my side 🙈 Could you send that again in a moment?";
+  "Sorry, that didn't come through properly on my end. Could you send it again?";
 
 const TECHNICAL_HANDOFF_TEXT =
-  "I'm experiencing a technical issue, so I'm going to connect you with your instructor who will be in touch shortly 🚗";
+  "Sorry, I'm having a bit of trouble on my end. I'll get the instructor to message you shortly.";
+
+/** Said when the model insists on repeating itself to a plain "ok"/"thanks". */
+const SIGN_OFFS = ['No worries, speak soon!', 'Cool, speak soon 👍', 'Sounds good. Any questions, just message here.', '👍'];
+
+const NO_REPEAT_INSTRUCTION =
+  '\n\nFINAL INSTRUCTION: you already sent the learner this earlier: "{{prev}}". Do NOT say it again. ' +
+  'Reply to their latest message in a different, shorter way, like a person would ' +
+  '(a few friendly words is plenty if they were just acknowledging). Plain text, at most one question, no tools.';
+
+/** A message that is just an acknowledgement ("ok", "thanks", "alright 👍"). */
+function isAcknowledgement(text: string): boolean {
+  const t = text.trim().toLowerCase().replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (!t) return true; // emoji only
+  return /^(ok|okay|k|kk|alright|all right|right|cool|great|thanks|thank you|thanks a lot|cheers|perfect|lovely|fine|sure|sounds good|got it|nice|brilliant|ta|thx)( (then|thanks|cheers|mate|you))*$/.test(t);
+}
 
 const FORCE_TEXT_INSTRUCTION =
   '\n\nFINAL INSTRUCTION: Reply to the learner NOW with a short, friendly WhatsApp message in plain text, ' +
@@ -388,8 +403,7 @@ export async function runAgentTurn(
 
   // 6. Handle handoff
   if (handedOff && !finalText.trim()) {
-    finalText =
-      "No problem at all — I'm passing you over to your instructor / our team now, and they'll be in touch shortly 😊";
+    finalText = "No problem, I'll pass you over to the instructor and they'll message you shortly.";
   }
 
   if (handedOff) {
@@ -418,14 +432,42 @@ export async function runAgentTurn(
   }
 
   // 7. Make the model's text read like a person texting: one question max,
-  //    no markdown. Then add the deterministic confirmation if a booking changed.
-  let replyText = humanizeReply(finalText);
-  const modelText = replyText;
+  //    no markdown, no long dashes or stock phrases, no repeating itself.
+  //    Then add the deterministic confirmation if a booking changed.
+  const previousReplies = session.messages
+    .filter((m) => m.role === 'assistant' && typeof m.content === 'string')
+    .map((m) => m.content as string)
+    .slice(-4);
+  const styleCtx = { previous: previousReplies, name: currentLearner?.full_name ?? null };
+  let modelText = humanizeReply(finalText, styleCtx);
+
+  if (!handedOff && !lastMutationLesson && modelText && isRepeat(modelText, previousReplies)) {
+    const prev = previousReplies.find((p) => isRepeat(modelText, [p])) ?? '';
+    try {
+      const retryMessages = [...llmMessages];
+      retryMessages[0] = {
+        role: 'system',
+        content: (retryMessages[0].content ?? '') + NO_REPEAT_INSTRUCTION.replace('{{prev}}', prev.slice(0, 300)),
+      };
+      const retry = await callLlm(retryMessages);
+      const again = humanizeReply(retry.text ?? '', styleCtx);
+      if (again && !isRepeat(again, previousReplies)) modelText = again;
+    } catch (err) {
+      console.warn('[driving agent] no-repeat retry failed:', err);
+    }
+    if (isRepeat(modelText, previousReplies) && isAcknowledgement(inboundText)) {
+      modelText = SIGN_OFFS[session.turn_count % SIGN_OFFS.length];
+    }
+  }
+
+  let replyText = modelText;
+  const replyParts = splitIntoBubbles(modelText);
 
   if (lastMutationLesson && !handedOff) {
     const confirmation = composeDeterministicConfirmation(lastMutationLesson, config);
     if (confirmation) {
       replyText = modelText ? `${modelText}\n\n${confirmation}` : confirmation;
+      replyParts.push(confirmation);
     }
   }
 
@@ -464,6 +506,7 @@ export async function runAgentTurn(
   return {
     consumed: true,
     reply: replyText,
+    replyParts,
     handedOff,
   };
 }

@@ -12,17 +12,17 @@ The agent texts like a person on the team: short messages, **one question per me
 
 ```
 Learner:  Hi, I'm looking for driving lessons. Can you give me some information?
-Agent:    Hi, thanks for getting in touch! Which language would you like to continue in?
+Agent:    Hi! Thanks for getting in touch. Are you happy chatting in English, or is there another language you'd prefer?
 Learner:  English is fine.
-Agent:    Perfect. What's your full name, exactly as it appears on your driving licence or passport?
+Agent:    Cool. Can I take your full name, as it is on your driving licence or passport?
 Learner:  Ahmed Khan
-Agent:    Thanks Ahmed. How old are you?
+Agent:    Thanks Ahmed. And how old are you?
 Learner:  24
-Agent:    And whereabouts do you live? Postcode or area is fine.
+Agent:    Whereabouts do you live? Just the postcode or area is fine.
 Learner:  SW17
-Agent:    Do you have a provisional or a full driving licence?
-...       (driving experience so far → goal: confidence / experience / pass the test →
-           test coming up, and when → lessons per week → dates/times for the first lesson)
+Agent:    Ah, Tooting. Have you got your provisional licence, or a full one?
+...       (manual or automatic → driving experience so far → goal: confidence / experience /
+           pass the test → test coming up, and when → lessons per week → dates/times for the first lesson)
 Learner:  Weekday evenings, preferably Friday.
 Agent:    Kevin's free Friday at 3 or 4pm, or Thursday at 6pm. Would any of those work?
 ```
@@ -34,13 +34,20 @@ The questions, in order (`agent/intake-flow.ts`):
 3. Age
 4. Where they live (postcode or area)
 5. Provisional or full licence
-6. Driving / learning experience so far
-7. Goal: build confidence, gain experience, or pass the driving test
-8. Driving test coming up, and when (a "yes" without a date gets a follow-up asking for the date)
-9. Lessons per week
-10. Preferred dates / times for the first lesson (instructor booking: at least 3 options)
+6. Manual or automatic
+7. Driving / learning experience so far
+8. Goal: build confidence, gain experience, or pass the driving test
+9. Driving test coming up, and when (a "yes" without a date gets a follow-up asking for the date)
+10. Lessons per week
+11. Preferred dates / times for the first lesson (instructor booking: at least 3 options)
 
-Manual or automatic isn't asked; it's saved if the learner mentions it, and Reports flags it as "Check before the first lesson" otherwise.
+### Reads like a person, not a system
+
+- **Style rules in the prompt**: short texts, everyday UK wording, no praise opener every time, no long dashes, no customer-service phrases, name only now and then, at most one emoji. It never invents a personal name, and if sincerely asked it says it's the school's AI assistant.
+- **Enforced in code** (`agent/style.ts`) on every reply: long dashes become a comma or full stop, stock phrases are dropped, no name in two messages running, no repeated opening word or run of "Lovely/Perfect/Great", one emoji and one "!" at most.
+- **Never repeats itself** (`agent/engine.ts`): if a reply mostly repeats an earlier one, the model is asked once more; if it still repeats and the learner only said "ok"/"thanks", a short sign-off goes instead.
+- **Paced like a person** (`agent/dispatch.ts`): the learner's message is marked read with "typing…" straight away; the agent waits ~4 seconds in case more messages follow and then answers them together; replies may go as two bubbles (reaction, then question), each after a typing time that fits its length. Set `DRIVING_AGENT_INSTANT=true` to turn the pauses off.
+- Fixed replies to reminder buttons (Confirm / Cancel / Reschedule) are written the same way.
 
 How it is enforced:
 

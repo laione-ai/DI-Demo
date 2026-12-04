@@ -174,6 +174,7 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
       ["I'm 24", { age: 24 }],
       ['SW17', { postcode: 'SW17' }],
       ['Provisional', { licence_type: 'provisional' }],
+      ['Manual', { transmission_preference: 'manual' }],
       ['few lessons', { experience_level: 'a few lessons, not driven for 6 months' }],
       ['pass my test', { goal: 'pass the driving test' }],
       ["it's booked", { test_status: 'booked' }],
@@ -189,7 +190,7 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
         const hit = savedFor.find(([needle]) => (tail.content ?? '').includes(needle));
         if (hit) return toolCall('update_learner_profile', hit[1]);
       }
-      const followUp = system(msgs).includes('what date is your test') ? '_DATE' : '';
+      const followUp = system(msgs).includes("When's the test?") ? '_DATE' : '';
       return text(`ASK_${questionOf(msgs)}${followUp}`);
     });
 
@@ -202,6 +203,7 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
       "I'm 24",
       'SW17, Tooting',
       'Provisional',
+      'Manual please',
       "I've had a few lessons before, but I haven't driven for about six months.",
       'I want to pass my test',
       "Yes, it's booked",
@@ -224,16 +226,17 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
       'ASK_Q3', // age
       'ASK_Q4', // where they live
       'ASK_Q5', // provisional or full licence
-      'ASK_Q6', // driving experience so far
-      'ASK_Q7', // goal
-      'ASK_Q8', // test coming up, and when?
-      'ASK_Q8_DATE', // said "booked" without a date → asks for the date
-      'ASK_Q9', // lessons per week
-      'ASK_Q10', // dates / times for the first lesson
+      'ASK_Q6', // manual or automatic
+      'ASK_Q7', // driving experience so far
+      'ASK_Q8', // goal
+      'ASK_Q9', // test coming up, and when?
+      'ASK_Q9_DATE', // said "booked" without a date → asks for the date
+      'ASK_Q10', // lessons per week
+      'ASK_Q11', // dates / times for the first lesson
       'ASK_DONE', // all on file → check availability, offer slots
       'ASK_DONE', // stays there — never re-asks intake
     ]);
-    expect(h.session?.turn_count).toBe(13);
+    expect(h.session?.turn_count).toBe(14);
     expect(h.session?.completed_at).toBeNull();
   });
 
@@ -258,6 +261,31 @@ describe('runAgentTurn — the Ahmed script, one question per message', () => {
   });
 });
 
+describe('runAgentTurn — never repeats itself', () => {
+  it('asks the model again when it repeats an earlier message, and falls back to a short sign-off', async () => {
+    const said = 'The instructor will check the diary and message you to confirm.';
+    let retryReply = 'No worries, speak soon!';
+    h.generate.mockImplementation(async (_p: string, args: { messages: ToolCallingMessage[] }) =>
+      system(args.messages).includes('you already sent the learner this earlier') ? text(retryReply) : text(said),
+    );
+    const db = makeDb(freshLearner());
+    expect((await runAgentTurn(db, ctx, 'Wednesday at 6pm', nextId())).reply).toBe(said);
+    expect((await runAgentTurn(db, ctx, 'ok', nextId())).reply).toBe('No worries, speak soon!');
+
+    retryReply = said; // the model insists
+    const third = (await runAgentTurn(db, ctx, 'thanks', nextId())).reply;
+    expect(third).not.toBe(said);
+    expect(['No worries, speak soon!', 'Cool, speak soon 👍', 'Sounds good. Any questions, just message here.', '👍']).toContain(third);
+  });
+
+  it('cleans long dashes and stock phrases out of what the model wrote', async () => {
+    h.generate.mockResolvedValue(text('Certainly! Lovely — how old are you?'));
+    const res = await runAgentTurn(makeDb(freshLearner()), ctx, 'Hi', nextId());
+    expect(res.reply).toBe('Lovely. How old are you?');
+    expect(res.replyParts?.join(' ')).toBe(res.reply);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Hand-offs
 // ---------------------------------------------------------------------------
@@ -273,7 +301,7 @@ describe('runAgentTurn — hand-offs', () => {
     const res = await runAgentTurn(makeDb(freshLearner()), ctx, 'Weekday evenings, preferably Friday', nextId());
 
     expect(res.handedOff).toBeFalsy();
-    expect(res.reply).toBe('Let me keep helping — which evening works best?');
+    expect(res.reply).toBe('Let me keep helping, which evening works best?'); // long dash cleaned up
     expect(h.session?.completed_at).toBeNull();
   });
 
@@ -283,7 +311,7 @@ describe('runAgentTurn — hand-offs', () => {
     const res = await runAgentTurn(makeDb(freshLearner()), ctx, 'Can I speak to a real person please?', nextId());
 
     expect(res.handedOff).toBe(true);
-    expect(res.reply).toMatch(/passing you over/i);
+    expect(res.reply).toMatch(/pass you over/i);
     expect(h.session?.state).toBe('handed_off');
   });
 
@@ -325,7 +353,7 @@ describe('runAgentTurn — failures', () => {
     const res = await runAgentTurn(makeDb(freshLearner()), ctx, 'Hi', nextId());
 
     expect(res.handedOff).toBeFalsy();
-    expect(res.reply).toMatch(/hiccup/i);
+    expect(res.reply).toMatch(/didn't come through/i);
     expect(h.session?.completed_at).toBeNull();
     expect(h.session?.messages).toEqual([]); // nothing half-saved
     expect((h.session?.slots as { llm_failures?: number }).llm_failures).toBe(1);
@@ -351,7 +379,7 @@ describe('runAgentTurn — failures', () => {
     expect((await runAgentTurn(db, ctx, 'b', nextId())).handedOff).toBeFalsy();
     const third = await runAgentTurn(db, ctx, 'c', nextId());
     expect(third.handedOff).toBe(true);
-    expect(third.reply).toMatch(/technical issue/i);
+    expect(third.reply).toMatch(/trouble on my end/i);
   });
 
   it('forces a plain-text reply instead of handing off when the model keeps calling tools', async () => {
@@ -374,7 +402,7 @@ describe('runAgentTurn — failures', () => {
 
     const res = await runAgentTurn(makeDb(freshLearner()), ctx, 'Hi', nextId());
 
-    expect(res.reply).toBe('Sorry about that — which days suit you best?');
+    expect(res.reply).toBe('Sorry about that. Which days suit you best?'); // long dash cleaned up
     expect(res.handedOff).toBeFalsy();
   });
 

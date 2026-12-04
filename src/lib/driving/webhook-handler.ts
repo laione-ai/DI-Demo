@@ -45,7 +45,7 @@ export async function handleDrivingButtonReply(
         await waService.sendTextMessage({
           accountId,
           phone: contactPhone,
-          text: "We couldn't find an upcoming driving lesson to confirm. Please contact your instructor.",
+          text: "Hmm, I can't see an upcoming lesson to confirm. Just message here if you think that's wrong.",
         });
         return true;
       }
@@ -68,7 +68,7 @@ export async function handleDrivingButtonReply(
       await waService.sendTextMessage({
         accountId,
         phone: contactPhone,
-        text: `✅ Thank you! Your driving lesson on ${dateStr} is confirmed. See you then! 🚗`,
+        text: `Great, you're all confirmed for ${dateStr}. See you then 👍`,
       });
       return true;
     }
@@ -80,7 +80,7 @@ export async function handleDrivingButtonReply(
         await waService.sendTextMessage({
           accountId,
           phone: contactPhone,
-          text: "We couldn't find an upcoming driving lesson to cancel.",
+          text: "I can't see an upcoming lesson to cancel, so you're all good.",
         });
         return true;
       }
@@ -97,7 +97,7 @@ export async function handleDrivingButtonReply(
       await waService.sendTextMessage({
         accountId,
         phone: contactPhone,
-        text: `❌ Your driving lesson has been cancelled. If you would like to book a new lesson, simply message here anytime! 🚗`,
+        text: `No problem, that lesson's cancelled. Just message here whenever you want to book another one.`,
       });
       return true;
     }
@@ -109,7 +109,7 @@ export async function handleDrivingButtonReply(
         await waService.sendTextMessage({
           accountId,
           phone: contactPhone,
-          text: "We couldn't find an active driving lesson to reschedule.",
+          text: "I can't see an upcoming lesson to move. Send me a message and we'll sort it out.",
         });
         return true;
       }
@@ -168,7 +168,7 @@ export async function handleDrivingButtonReply(
         await waService.sendTextMessage({
           accountId,
           phone: contactPhone,
-          text: "Sorry, your instructor currently has no open slots in the next 30 days. Please message us with your preferred dates or speak to a member of staff.",
+          text: "Sorry, the diary's full for the next month. Send me a few days and times that suit you and we'll see what we can do.",
         });
         return true;
       }
@@ -224,7 +224,7 @@ export async function handleDrivingButtonReply(
         await waService.sendTextMessage({
           accountId,
           phone: contactPhone,
-          text: "Your reschedule session has expired. Please tap 'Reschedule' again to restart.",
+          text: "Sorry, those options timed out. Tap Reschedule again and I'll send you fresh times.",
         });
         return true;
       }
@@ -248,7 +248,7 @@ export async function handleDrivingButtonReply(
         await waService.sendTextMessage({
           accountId,
           phone: contactPhone,
-          text: `Sorry, there are no open slots on ${selectedDate}. Please select another date or message us directly.`,
+          text: `Ah, nothing's free on ${selectedDate}. Pick another day, or just message me what suits you.`,
         });
         return true;
       }
@@ -295,7 +295,7 @@ export async function handleDrivingButtonReply(
         await waService.sendTextMessage({
           accountId,
           phone: contactPhone,
-          text: "Your reschedule session has expired. Please tap 'Reschedule' to start again.",
+          text: "Sorry, those options timed out. Tap Reschedule again and I'll send you fresh times.",
         });
         return true;
       }
@@ -340,7 +340,7 @@ export async function handleDrivingButtonReply(
       await waService.sendTextMessage({
         accountId,
         phone: contactPhone,
-        text: `✅ Your driving lesson has been successfully rescheduled!\n\n📅 Date: ${dateStr}\n🕐 Time: ${timeStr}\n👤 Instructor: ${lesson.instructor?.full_name ?? 'Your instructor'}\n\nSee you then! 🚗`,
+        text: `Done, your lesson's moved to ${dateStr} at ${timeStr} with ${lesson.instructor?.full_name ?? 'your instructor'}. See you then 👍`,
       });
       return true;
     }
@@ -351,7 +351,7 @@ export async function handleDrivingButtonReply(
     await waService.sendTextMessage({
       accountId,
       phone: contactPhone,
-      text: "Sorry, something went wrong updating your lesson. A staff member has been notified.",
+      text: "Sorry, something went wrong moving that. The instructor's been told and will be in touch.",
     });
     return true;
   }

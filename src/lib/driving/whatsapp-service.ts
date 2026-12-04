@@ -36,6 +36,9 @@ export interface DrivingWhatsAppService {
     targetMessageId: string;
     emoji: string;
   }): Promise<{ success: boolean; error?: string }>;
+
+  /** Mark the learner's message as read and show "typing…" (no-op in demo mode). */
+  showTyping?(params: { accountId: string; messageId: string }): Promise<{ success: boolean; error?: string }>;
 }
 
 export class MockWhatsAppService implements DrivingWhatsAppService {
@@ -60,6 +63,11 @@ export class MockWhatsAppService implements DrivingWhatsAppService {
 
   async sendReaction(params: { accountId: string; phone: string; targetMessageId: string; emoji: string }) {
     console.log(`[driving][mock] Reaction ${params.emoji} to ${params.targetMessageId}`);
+    return { success: true };
+  }
+
+  async showTyping(params: { accountId: string; messageId: string }) {
+    console.log(`[driving][mock] Typing… for ${params.messageId}`);
     return { success: true };
   }
 }
@@ -148,6 +156,32 @@ export class RealWhatsAppService implements DrivingWhatsAppService {
     } catch (err) {
       console.error('[driving] sendReaction error:', err);
       return { success: false, error: errorMessage(err, 'Reaction error') };
+    }
+  }
+
+  async showTyping(params: { accountId: string; messageId: string }) {
+    try {
+      const { sendTypingIndicator } = await import('@/lib/whatsapp/meta-api');
+      const { decrypt } = await import('@/lib/whatsapp/encryption');
+
+      const { data: config } = await this.db
+        .from('whatsapp_config')
+        .select('phone_number_id, access_token')
+        .eq('account_id', params.accountId)
+        .maybeSingle();
+
+      if (!config) return { success: false, error: 'No WhatsApp config' };
+
+      await sendTypingIndicator({
+        phoneNumberId: config.phone_number_id,
+        accessToken: decrypt(config.access_token),
+        messageId: params.messageId,
+      });
+      return { success: true };
+    } catch (err) {
+      // Cosmetic only — never let it stop the reply.
+      console.warn('[driving] showTyping failed:', err);
+      return { success: false, error: errorMessage(err, 'Typing error') };
     }
   }
 }

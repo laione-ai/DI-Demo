@@ -13,17 +13,19 @@
 //    3  age
 //    4  postcode       where they live (postcode or area)
 //    5  licence        provisional / full (or applied / none)
-//    6  experience     driving / learning experience so far
-//    7  goal           build confidence / gain experience / pass the test
-//    8  test           test coming up? when? (a "yes" with no date gets a
+//    6  transmission   manual / automatic
+//    7  experience     driving / learning experience so far
+//    8  goal           build confidence / gain experience / pass the test
+//    9  test           test coming up? when? (a "yes" with no date gets a
 //                      follow-up for the date — it drives priority in Reports)
-//    9  frequency      lessons per week
-//   10  schedule       preferred dates / times for the first lesson
+//   10  frequency      lessons per week
+//   11  schedule       preferred dates / times for the first lesson
 //                      (instructor booking: at least 3 options)
 //   →  complete       agent booking:      check real availability and offer slots
 //                      instructor booking: thank them; the instructor confirms
 //
-// Transmission isn't asked; it's still saved if the learner mentions it.
+// Example wordings are written the way a person texts (no long dashes,
+// no "please provide"); the model is told to vary them.
 //
 // Safety valve: if the same question has already been asked
 // MAX_ASKS times in this session and still isn't on file (the
@@ -39,6 +41,7 @@ export type IntakeQuestionKey =
   | 'age'
   | 'postcode'
   | 'licence'
+  | 'transmission'
   | 'experience'
   | 'goal'
   | 'test'
@@ -65,18 +68,18 @@ export const INTAKE_QUESTIONS: readonly IntakeQuestion[] = [
     key: 'language',
     number: 1,
     topic:
-      'which language they would like to continue the conversation in ' +
+      'which language they would like to carry on in ' +
       '(if they wrote in a language other than English, ask in that language whether they would like to carry on in it)',
-    example: 'Which language would you like to continue in?',
+    example: "Are you happy chatting in English, or is there another language you'd prefer?",
     saveAs: 'preferred_language (e.g. "English", "Polish", "Urdu")',
   },
   {
     key: 'full_name',
     number: 2,
     topic:
-      'their full name exactly as it appears on their driving licence or passport (government record) — ' +
-      'a WhatsApp display name, nickname or first name on its own is not enough',
-    example: "What's your full name, exactly as it appears on your driving licence or passport?",
+      'their full name exactly as it appears on their driving licence or passport (government record). ' +
+      'A WhatsApp display name, nickname or first name on its own is not enough',
+    example: 'Can I take your full name, as it is on your driving licence or passport?',
     saveAs: 'full_name (the full legal name they give)',
   },
   {
@@ -90,51 +93,57 @@ export const INTAKE_QUESTIONS: readonly IntakeQuestion[] = [
     key: 'postcode',
     number: 4,
     topic: 'where they live (postcode or area)',
-    example: 'Whereabouts do you live? Your postcode or just the area is fine.',
+    example: 'Whereabouts do you live? Just the postcode or area is fine.',
     saveAs: 'postcode (their postcode, or the area if that is all they give)',
   },
   {
     key: 'licence',
     number: 5,
     topic: 'whether they hold a provisional or a full driving licence',
-    example: 'Do you have a provisional or a full driving licence?',
+    example: 'Have you got your provisional licence, or a full one?',
     saveAs: 'licence_type ("provisional", "full", "applied" if waiting for it, or "none")',
   },
   {
-    key: 'experience',
+    key: 'transmission',
     number: 6,
+    topic: 'whether they want lessons in a manual or an automatic car',
+    example: 'Are you after manual or automatic lessons?',
+    saveAs: 'transmission_preference ("manual" or "automatic")',
+  },
+  {
+    key: 'experience',
+    number: 7,
     topic: 'their driving / learning experience so far (lessons taken, practice, how recently)',
-    example: 'How much driving have you done so far — any lessons or practice, or would this be your first time?',
+    example: 'Have you done any driving before, or would this be your first time?',
     saveAs: 'experience_level (e.g. "first time", "about 5 lessons, not driven for 6 months")',
   },
   {
     key: 'goal',
-    number: 7,
+    number: 8,
     topic: 'what they want from the lessons: to build confidence, to gain experience, or to pass the driving test',
-    example:
-      'What are you mainly hoping to get out of the lessons — building your confidence, gaining more experience, or passing your driving test?',
+    example: 'Is it mainly to build your confidence, get more experience, or pass your test?',
     saveAs: 'goal (e.g. "build confidence", "gain experience", "pass the driving test", or their own words)',
   },
   {
     key: 'test',
-    number: 8,
+    number: 9,
     topic: 'whether they have a driving test coming up, and when it is scheduled',
-    example: 'Have you got a driving test coming up, and if so, when is it booked for?',
+    example: 'Have you got a test booked yet, and if so when is it?',
     saveAs:
-      'test_status ("booked" with test_date YYYY-MM-DD — work the date out from TODAY — or "not_booked")',
+      'test_status ("booked" with test_date YYYY-MM-DD, worked out from TODAY, or "not_booked")',
   },
   {
     key: 'frequency',
-    number: 9,
+    number: 10,
     topic: 'how many lessons a week they would like',
-    example: 'How many lessons a week would you like?',
+    example: 'How many lessons a week were you thinking?',
     saveAs: 'lessons_per_week',
   },
   {
     key: 'schedule',
-    number: 10,
+    number: 11,
     topic: 'which dates and times would suit them for their first lesson',
-    example: 'When would you like your first lesson — which days and times suit you best?',
+    example: 'When would suit you for your first lesson?',
     saveAs: 'preferred_days and/or preferred_times',
   },
 ];
@@ -142,7 +151,7 @@ export const INTAKE_QUESTIONS: readonly IntakeQuestion[] = [
 /** Asked when they said a test is booked but didn't give the date. */
 const TEST_DATE_FOLLOW_UP: Pick<IntakeQuestion, 'topic' | 'example' | 'saveAs'> = {
   topic: 'the date of their driving test (they said they have one booked, but the date is not on file)',
-  example: 'Lovely — what date is your test?',
+  example: "When's the test?",
   saveAs: 'test_status "booked" and test_date (YYYY-MM-DD, worked out from TODAY)',
 };
 
@@ -170,6 +179,7 @@ type LearnerLike = Partial<
     | 'postcode'
     | 'licence_type'
     | 'experience_level'
+    | 'transmission_preference'
     | 'goal'
     | 'lessons_per_week'
     | 'preferred_days'
@@ -187,10 +197,10 @@ export const REQUIRED_PREFERRED_SLOTS = 3;
 /** The schedule question when the instructor books (needs exact dates + times). */
 const INSTRUCTOR_SCHEDULE: IntakeQuestion = {
   key: 'schedule',
-  number: 10,
+  number: 11,
   topic: 'at least three dates and times that would suit them for their first lesson',
   example:
-    "What dates and times would suit you for your first lesson? If you can give me three options, that'd be perfect.",
+    "When would suit you for your first lesson? If you can give me three options that'd be great, just in case one's taken.",
   saveAs:
     'preferred_slots — ALL options so far, each { date: YYYY-MM-DD, from: HH:MM, to: HH:MM or omit, text: their words }. ' +
     'Work out real dates from TODAY (e.g. "this Friday"). For a part of day use a range: morning 09:00–12:00, afternoon 12:00–17:00, evening 17:00–20:00.',
@@ -234,6 +244,8 @@ function isAnswered(key: IntakeQuestionKey, l: LearnerLike, opts: IntakeOptions 
       return !!l.postcode;
     case 'licence':
       return !!l.licence_type;
+    case 'transmission':
+      return !!l.transmission_preference;
     case 'experience':
       return !!l.experience_level;
     case 'goal':
@@ -294,8 +306,8 @@ export function getIntakeProgress(
           topic: `${REQUIRED_PREFERRED_SLOTS - have} more preferred date/time option(s) (they have given ${have} so far)`,
           example:
             have === REQUIRED_PREFERRED_SLOTS - 1
-              ? 'Could you give me one more option, just in case that one gets taken?'
-              : 'Could you give me a couple more options, just in case?',
+              ? 'Could you give me one more option, just in case?'
+              : 'Have you got a couple of other times that would work too?',
         }
       : INSTRUCTOR_SCHEDULE;
   }
@@ -330,11 +342,13 @@ export function formatIntakeSection(p: IntakeProgress): string {
     lines.push('WHAT TO DO THIS TURN:');
     if (p.firstContact) {
       lines.push(
-        '- This is the first reply. Open with a short, warm hello (one line), then ask the current question.',
+        '- This is your first reply. Say hi the way a person would ("Hi! Thanks for getting in touch", "Hiya, thanks for your message"), ' +
+          'then ask the current question. Two short sentences at most.',
       );
     } else {
       lines.push(
-        '- React briefly and naturally to what they just said (a few words, not a formula), then ask the current question.',
+        '- Only react to what they said if a person naturally would (a few words, e.g. "Ah, Tooting, we cover there loads"). ' +
+          'Often just ask the next thing. Never a stock "Great, thanks!" and never the same opening word as your last message.',
       );
     }
     lines.push(
@@ -348,7 +362,9 @@ export function formatIntakeSection(p: IntakeProgress): string {
     lines.push('All intake details are on file ✅ — do NOT re-ask any intake question.');
     lines.push(
       'This school\'s instructor books every lesson personally. Do NOT offer, check or book times yourself. ' +
-        'Thank them warmly and say the instructor will check the diary and confirm their lesson on WhatsApp shortly. ' +
+        'If you haven\'t already, thank them and let them know the instructor will check the diary and message them to confirm. ' +
+        'Say that ONCE. If they then just say ok / thanks / alright, reply with a few friendly words ("No worries, speak soon!") ' +
+        'and never repeat the "instructor will confirm" message. ' +
         'If they give new or different dates/times, save the full updated list in preferred_slots. ' +
         'If they ask about something else (prices, areas, how it works), answer it.',
     );
@@ -356,7 +372,7 @@ export function formatIntakeSection(p: IntakeProgress): string {
     lines.push('All intake details are on file ✅ — do NOT re-ask any intake question.');
     lines.push(
       'Save any new day/time preferences with `update_learner_profile`, then call `list_instructors` and ' +
-        '`get_instructor_availability` (matching their area, preferred days/times, and transmission if they mentioned one) and suggest ' +
+        '`get_instructor_availability` (matching their transmission, area and preferred days/times) and suggest ' +
         'two or three REAL open slots in one natural sentence, ending with one question (e.g. "Would any of those work?"). ' +
         'Book only after they clearly pick one. If they are asking about something else (reschedule, cancel, test, FAQ), handle that instead.',
     );

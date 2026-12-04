@@ -17,6 +17,7 @@ const everything = {
   postcode: 'EALING',
   licence_type: 'provisional' as const,
   experience_level: 'around 5 lessons',
+  transmission_preference: 'manual' as const,
   goal: 'pass test',
   test_status: 'booked' as const,
   test_date: '2099-01-20',
@@ -43,6 +44,7 @@ describe('getIntakeProgress — one question at a time', () => {
       age: { age: 24 },
       postcode: { postcode: 'SW17' },
       licence: { licence_type: 'provisional' },
+      transmission: { transmission_preference: 'manual' },
       experience: { experience_level: 'first time' },
       goal: { goal: 'pass test' },
       test: { test_status: 'not_booked' },
@@ -59,23 +61,25 @@ describe('getIntakeProgress — one question at a time', () => {
     expect(getIntakeProgress(learner, 10).complete).toBe(true);
   });
 
-  it('follows the school\'s order: language, name, age, area, licence, experience, goal, test, frequency, first lesson', () => {
+  it("follows the school's order: language, name, age, area, licence, transmission, experience, goal, test, frequency, first lesson", () => {
     expect(INTAKE_QUESTIONS.map((q) => q.key)).toEqual([
-      'language', 'full_name', 'age', 'postcode', 'licence', 'experience', 'goal', 'test', 'frequency', 'schedule',
+      'language', 'full_name', 'age', 'postcode', 'licence', 'transmission', 'experience', 'goal', 'test', 'frequency', 'schedule',
     ]);
     expect(INTAKE_QUESTIONS.find((q) => q.key === 'full_name')?.example).toMatch(/licence or passport/);
-    expect(INTAKE_QUESTIONS.map((q) => q.key)).not.toContain('transmission');
   });
 
-  it('every example asks exactly one question', () => {
-    for (const q of INTAKE_QUESTIONS) expect((q.example.match(/\?/g) ?? []).length, q.key).toBe(1);
+  it('every example asks exactly one question and reads like a text (no long dashes)', () => {
+    for (const q of INTAKE_QUESTIONS) {
+      expect((q.example.match(/\?/g) ?? []).length, q.key).toBe(1);
+      expect(q.example, q.key).not.toMatch(/[—–]/);
+    }
   });
 
   it('a booked test without a date gets a follow-up for the date; "not booked" or a date settles it', () => {
     const base = { ...everything, test_date: null };
     const p = getIntakeProgress({ ...base, test_status: 'booked' }, 6);
     expect(p.next?.key).toBe('test');
-    expect(p.next?.example).toMatch(/what date/i);
+    expect(p.next?.example).toMatch(/when's the test/i);
     expect(getIntakeProgress({ ...base, test_status: 'not_booked' }, 6).complete).toBe(true);
     expect(getIntakeProgress({ ...base, test_status: 'booked', test_date: '2099-01-20' }, 6).complete).toBe(true);
     // gives up after two tries if they don't know the date

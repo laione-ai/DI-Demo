@@ -674,6 +674,37 @@ export interface SendReactionMessageArgs {
 }
 
 /**
+ * Mark an inbound message as read (blue ticks) and show "typing…" to the
+ * user. WhatsApp clears the indicator when we send our next message, or
+ * after 25 seconds, whichever comes first.
+ * https://developers.facebook.com/documentation/business-messaging/whatsapp/typing-indicators/
+ */
+export async function sendTypingIndicator(args: {
+  phoneNumberId: string
+  accessToken: string
+  /** The inbound message's id (wamid…) from the webhook. */
+  messageId: string
+}): Promise<void> {
+  const url = `${META_API_BASE}/${args.phoneNumberId}/messages`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${args.accessToken}`,
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      status: 'read',
+      message_id: args.messageId,
+      typing_indicator: { type: 'text' },
+    }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+}
+
+/**
  * Send a reaction (or removal) to a previously-exchanged message.
  * Empty `emoji` removes the reaction per Meta's spec.
  */
